@@ -1,0 +1,6 @@
+*.exe
+*.pdb
+*.zip
+/bin/
+/obj/
+/Pacote de instalação/

@@ -1,0 +1,613 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("Ritmo Foco")]
+[assembly: AssemblyProduct("Ritmo Foco")]
+[assembly: AssemblyVersion("1.6.0.0")]
+
+namespace RitmoFoco {
+    internal enum SiteAction { Start, Add, Extend, Stop }
+    internal class Session {
+        public string Id;
+        public DateTime End;
+        public string[] Sites;
+        public int ExtensionMinutes;
+
+        public static Session Read() {
+            string path = Path.Combine(Environment.SystemDirectory, @"drivers\etc\hosts");
+            if (!File.Exists(path)) return null;
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var reader = new StreamReader(stream)) {
+                string line;
+                while ((line = reader.ReadLine()) != null) {
+                    var match = Regex.Match(line, @"^# RitmoFoco-v1 ([0-9a-f]{32}) ([0-9]+) ([a-z0-9.,-]+)$");
+                    if (match.Success) return new Session { Id = match.Groups[1].Value,
+                        End = new DateTime(long.Parse(match.Groups[2].Value), DateTimeKind.Utc),
+                        Sites = match.Groups[3].Value.Split(',') };
+                }
+            }
+            return null;
+        }
+
+        public static string[] Domains(string input) {
+            var result = new List<string>();
+            foreach (string item in Regex.Split(input.Trim(), @"[\s,;]+")) {
+                string value = item.TrimEnd('.');
+                if (value.Length == 0) continue;
+                try { value = new IdnMapping().GetAscii(value).ToLowerInvariant(); }
+                catch (ArgumentException) { throw new FormatException("Domínio inválido: " + item); }
+                if (value.Length > 253 || !Regex.IsMatch(value, @"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$"))
+                    throw new FormatException("Digite apenas o domínio, por exemplo youtube.com. Revise: " + item);
+                if (!result.Contains(value)) result.Add(value);
+            }
+            if (result.Count == 0 || result.Count > 50 || string.Join(",", result).Length > 2000)
+                throw new FormatException("Informe de 1 a 50 domínios, com até 2.000 caracteres no total.");
+            return result.ToArray();
+        }
+
+        public static string[] DomainLines(string input) {
+            var lines = Regex.Split(input, @"\r\n|\r|\n");
+            for (int i = 0; i < lines.Length; i++) {
+                if (Regex.IsMatch(lines[i].Trim(), @"[\s,;]"))
+                    throw new FormatException("Na linha " + (i + 1) + ", use apenas um domínio. Pressione Enter para escrever o próximo.");
+            }
+            return Domains(input);
+        }
+
+        public static string[] Expand(string[] domains) {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string domain in domains) {
+                string root = domain.StartsWith("www.", StringComparison.Ordinal) ? domain.Substring(4) : domain;
+                names.Add(root);
+                if (root.Length <= 249) names.Add("www." + root);
+                if (root == "youtube.com" || root == "youtu.be")
+                    names.UnionWith(new[] {"youtube.com","www.youtube.com","youtu.be","www.youtu.be","m.youtube.com","music.youtube.com","youtube-nocookie.com","www.youtube-nocookie.com"});
+            }
+            return names.OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        }
+
+        internal static int ConfirmStop(Session current, string id, DateTime now, Func<bool> confirm) {
+            if (current == null || current.Id != id) return 14;
+            return current.End <= now || confirm() ? 0 : 15;
+        }
+
+        public static int RecoverExpired() {
+            var current = Read();
+            if (current == null || current.End > DateTime.UtcNow) return 0;
+            int result = Change(new[] {"--recuperar",current.Id});
+            return result == 14 ? 0 : result;
+        }
+
+        public static int Change(string[] args) {
+            if (args.Length < 2 || !Regex.IsMatch(args[1], @"\A[a-f0-9]{32}\z")) return 10;
+            bool start = args[0] == "--iniciar";
+            bool add = args[0] == "--adicionar";
+            bool extend = args[0] == "--estender";
+            bool recover = args[0] == "--recuperar" && args.Length == 2;
+            string id = args[1];
+            string script = Path.Combine(Environment.SystemDirectory, @"drivers\etc\RitmoFoco-" + id + ".ps1");
+            string options;
+            string originalScript = script;
+            if (recover) {
+                script = Path.Combine(Path.GetDirectoryName(script), "RitmoFoco-recovery-" + Guid.NewGuid().ToString("N") + ".ps1");
+                options = " -operation expire";
+            } else if ((start && args.Length == 4) || ((add || extend) && args.Length == 3)) {
+                if (start) {
+                    long ticks = long.Parse(args[2], CultureInfo.InvariantCulture);
+                    DateTime end = new DateTime(ticks, DateTimeKind.Utc);
+                    if (end <= DateTime.UtcNow || end > DateTime.UtcNow.AddDays(1)) return 14;
+                    options = " -operation start -until " + ticks.ToString(CultureInfo.InvariantCulture);
+                } else {
+                    // Older sessions keep their original scheduled cleanup script.
+                    script = Path.Combine(Path.GetDirectoryName(script), "RitmoFoco-update-" + Guid.NewGuid().ToString("N") + ".ps1");
+                    options = " -operation add";
+                }
+                if (extend) {
+                    int extra;
+                    if (!int.TryParse(args[2], out extra) || (extra != 5 && extra != 10 && extra != 15)) return 10;
+                    options = " -operation extend -until " + extra.ToString(CultureInfo.InvariantCulture);
+                } else {
+                    string[] sites = Domains(args[args.Length-1]);
+                    options += " -siteCsv " + string.Join(",", sites) + " -hostCsv " + string.Join(",", Expand(sites));
+                }
+            } else if (!start && args[0] == "--liberar" && args.Length == 2) {
+                var current = Read();
+                int decision = ConfirmStop(current,id,DateTime.UtcNow,delegate {
+                    using (var challenge = new Challenge()) return challenge.ShowDialog() == DialogResult.OK && challenge.Completed;
+                });
+                if (decision != 0) return decision;
+                // Expired requests still use the expiry path and recheck the deadline under the hosts lock.
+                if (current.End <= DateTime.UtcNow) return RecoverExpired();
+                options = " -operation stop";
+            } else return 10;
+            if (start || add || extend || recover) {
+                using (var output = new FileStream(script, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Session.ps1"))
+                    resource.CopyTo(output);
+            }
+            var shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+            // The scheduler runs only this local script in the administrator-owned system directory.
+            var info = new ProcessStartInfo(shell, "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \"" + script
+                + "\" -sessionId " + id + options) {
+                    UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory
+                };
+            info.EnvironmentVariables["PSModulePath"] = Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\Modules");
+            int code;
+            try { using (Process p = Process.Start(info)) { p.WaitForExit(); code = p.ExitCode; } }
+            catch { if (start) File.Delete(script); throw; }
+            finally { if (add || extend || recover) File.Delete(script); }
+            if (recover && code == 0) {
+                var current = Read();
+                if (current == null || current.Id != id) File.Delete(originalScript);
+            }
+            if (start && code != 0) File.Delete(script);
+            return code;
+        }
+    }
+    internal class TypingPad : Control {
+        public const string Passage = "Eu reservei este tempo para algo que escolhi fazer. Agora senti vontade de abrir outro site e decidi parar por um instante antes de seguir esse impulso. Posso voltar à minha tarefa e dar um passo pequeno, mesmo que seja apenas escrever a próxima linha ou terminar de ler esta página. O site vai continuar disponível quando o tempo acabar. Se eu terminar de digitar este texto e confirmar a liberação, vou encerrar a sessão mais cedo. Estou fazendo essa escolha com calma e assumo a responsabilidade pelo que farei com os próximos minutos do meu dia.";
+        public int Position { get; private set; }
+        public bool Miss { get; private set; }
+        public event EventHandler Advanced;
+        public TypingPad() {
+            SetStyle(ControlStyles.Selectable | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            TabStop = true; BackColor = UI.Surface; ForeColor = UI.Ink; AccessibleName = "Digitar o texto de liberação"; AccessibleRole = AccessibleRole.Text;
+        }
+        public void Type(char key) {
+            if (key == '\b') { Position = Math.Max(0, Position - 1); Miss = false; }
+            else if (!char.IsControl(key) && Position < Passage.Length) {
+                Miss = key != Passage[Position];
+                if (!Miss) Position++;
+            } else return;
+            Invalidate();
+            if (Advanced != null) Advanced(this, EventArgs.Empty);
+        }
+        protected override void OnKeyPress(KeyPressEventArgs e) {
+            if ((ModifierKeys & (Keys.Control | Keys.Alt)) == Keys.None) Type(e.KeyChar);
+            e.Handled = true;
+        }
+        protected override bool IsInputKey(Keys keyData) {
+            return (keyData & Keys.KeyCode) == Keys.Space || base.IsInputKey(keyData);
+        }
+        protected override bool ProcessCmdKey(ref Message msg, Keys keys) {
+            if (keys == (Keys.Control | Keys.V) || keys == (Keys.Shift | Keys.Insert)) return true;
+            return base.ProcessCmdKey(ref msg, keys);
+        }
+        protected override void WndProc(ref Message msg) {
+            const int WmPaste = 0x0302, WmContextMenu = 0x007B;
+            if (msg.Msg == WmPaste || msg.Msg == WmContextMenu) return;
+            base.WndProc(ref msg);
+        }
+        protected override void OnMouseDown(MouseEventArgs e) { Focus(); base.OnMouseDown(e); }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+        protected override void OnPaint(PaintEventArgs e) {
+            var box = ClientRectangle; box.Inflate(-10,-2);
+            string tail = Passage.Substring(0, Position);
+            if (tail.Length > 48) tail = "…" + tail.Substring(tail.Length - 48);
+            // Keep the caret out of the text. A trailing typed space gets a visible dot
+            // so it remains distinguishable from the caret and from an untyped space.
+            if (tail.EndsWith(" ",StringComparison.Ordinal)) tail = tail.Substring(0,tail.Length-1) + "·";
+            const TextFormatFlags alignment = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+            TextRenderer.DrawText(e.Graphics, Position == 0 ? "Digite o trecho acima aqui" : tail, Font, box,
+                Position == 0 ? SystemColors.GrayText : ForeColor, alignment);
+            if (Focused && tail.Length != 0) {
+                var textSize = TextRenderer.MeasureText(e.Graphics,tail,Font,new Size(int.MaxValue,int.MaxValue),alignment);
+                int x = Math.Min(box.Right-1,box.Left + textSize.Width + 1);
+                int top = box.Top + (box.Height - Font.Height) / 2;
+                using (var caret = new Pen(Color.Teal)) e.Graphics.DrawLine(caret,x,top,x,top+Font.Height);
+            }
+            ControlPaint.DrawBorder(e.Graphics, ClientRectangle, Focused ? UI.Accent : UI.Border, ButtonBorderStyle.Solid);
+        }
+    }
+
+    internal class Challenge : Form {
+        readonly TypingPad pad = new TypingPad { Dock = DockStyle.Fill };
+        public bool Completed { get { return pad.Position == TypingPad.Passage.Length; } }
+        public Challenge() {
+            Icon = UI.AppIcon;
+            UI.Window(this,"Liberar sites antes da hora",new Size(680,470),new Size(565,470));
+            var table = UI.Grid(); Controls.Add(table);
+            UI.Add(table, UI.Title("Encerrar sessão"), 48);
+            UI.Add(table, UI.Label("Digite o texto abaixo para liberar os sites antes do fim.", 10), 38);
+            var sample = new RichTextBox { Text = TypingPad.Passage, ReadOnly = true, DetectUrls = false, TabStop = false,
+                BackColor = UI.Surface, BorderStyle = BorderStyle.FixedSingle, Font = new Font("Segoe UI", 12), Dock = DockStyle.Fill };
+            UI.Add(table, sample, 0);
+            UI.Add(table, pad, 43);
+            var status = UI.Label("",10); UI.Add(table, status, 34);
+            var progressBar = new ProgressBar { Dock = DockStyle.Fill, Maximum = TypingPad.Passage.Length,
+                AccessibleName = "Progresso da digitação", Margin = new Padding(3,2,3,6) };
+            UI.Add(table,progressBar,14);
+            var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
+            var keep = UI.Button("Continuar focando"); keep.DialogResult = DialogResult.Cancel;
+            var release = UI.Button("Encerrar sessão",true); release.Enabled = false; release.DialogResult = DialogResult.OK;
+            actions.Controls.Add(keep); actions.Controls.Add(release); UI.AddActionRow(table, actions);
+            CancelButton = keep;
+            Action refresh = delegate {
+                int n = pad.Position;
+                sample.SelectAll(); sample.SelectionColor = UI.Ink; sample.SelectionBackColor = UI.Surface;
+                sample.Select(0,n); sample.SelectionColor = UI.Accent;
+                if (n < TypingPad.Passage.Length) { sample.Select(n,1); sample.SelectionBackColor = pad.Miss ? Color.LightSalmon : Color.PaleGreen; }
+                sample.ScrollToCaret();
+                string progress = n + " de " + TypingPad.Passage.Length + " caracteres";
+                string next = n == TypingPad.Passage.Length ? "" : TypingPad.Passage[n] == ' ' ? "Pressione Espaço.   " :
+                    "Digite “" + TypingPad.Passage[n] + "”.   ";
+                status.Text = next + progress;
+                status.AccessibleDescription = status.Text;
+                progressBar.Value = n;
+                release.Enabled = n == TypingPad.Passage.Length;
+            };
+            pad.Advanced += delegate { refresh(); }; refresh(); Shown += delegate { pad.Focus(); };
+        }
+    }
+
+    internal class AddSites : Form {
+        public string[] Domains { get; private set; }
+        public AddSites(string[] current) {
+            UI.Window(this,"Adicionar sites ao foco",new Size(555,380),new Size(540,405));
+            var grid = UI.Grid(); Controls.Add(grid);
+            UI.Add(grid, UI.Title("Adicionar sites"),48);
+            UI.Add(grid, UI.Label("Digite um domínio por linha. Use Enter para passar ao próximo.",10),44);
+            var input = new TextBox { Multiline = true, AcceptsReturn = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical, AccessibleName = "Novos sites, um por linha" };
+            UI.Input(input);
+            UI.Add(grid,input,0);
+            UI.AddActionRow(grid,UI.Suggestions(input));
+            var hint = UI.Label("Por exemplo, instagram.com.",10); UI.Add(grid,hint,48);
+            var row = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
+            var confirm = UI.Button("Bloquear sites",true); var cancel = UI.Button("Cancelar");
+            cancel.DialogResult = DialogResult.Cancel; CancelButton = cancel;
+            row.Controls.Add(confirm); row.Controls.Add(cancel); UI.AddActionRow(grid,row);
+            confirm.Click += delegate {
+                try {
+                    Domains = Session.DomainLines(input.Text).Except(current,StringComparer.Ordinal).ToArray();
+                    if (Domains.Length == 0) throw new FormatException("Todos esses sites já estão bloqueados.");
+                    Session.Domains(string.Join(",", current.Concat(Domains)));
+                    DialogResult = DialogResult.OK;
+                } catch (FormatException ex) { hint.Text = ex.Message; hint.ForeColor = Color.Maroon; input.Focus(); }
+            };
+            Shown += delegate { input.Focus(); };
+        }
+    }
+
+    internal static class UI {
+        public static readonly Icon AppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        public static readonly Color Canvas = SystemInformation.HighContrast ? SystemColors.Window : Color.FromArgb(244,247,246);
+        public static readonly Color Surface = SystemInformation.HighContrast ? SystemColors.Window : Color.White;
+        public static readonly Color Ink = SystemInformation.HighContrast ? SystemColors.WindowText : Color.FromArgb(25,46,43);
+        public static readonly Color Muted = SystemInformation.HighContrast ? SystemColors.WindowText : Color.FromArgb(76,100,94);
+        public static readonly Color Accent = SystemInformation.HighContrast ? SystemColors.Highlight : Color.FromArgb(10,94,82);
+        public static readonly Color Border = SystemInformation.HighContrast ? SystemColors.WindowText : Color.FromArgb(191,209,203);
+        public static readonly Color Hero = SystemInformation.HighContrast ? SystemColors.Window : Color.FromArgb(18,51,47);
+        public static readonly Color HeroText = SystemInformation.HighContrast ? SystemColors.WindowText : Color.FromArgb(233,251,244);
+
+        public static void Window(Form form, string title, Size size, Size minimum) {
+            form.Text = title; form.Icon = AppIcon; form.Font = new Font("Segoe UI",10);
+            form.BackColor = Canvas; form.ForeColor = Ink;
+            form.StartPosition = FormStartPosition.CenterParent;
+            form.ClientSize = size; form.MinimumSize = minimum;
+        }
+        public static void Input(TextBoxBase input) {
+            input.BackColor = Surface; input.ForeColor = Ink; input.BorderStyle = BorderStyle.FixedSingle;
+        }
+        public static FlowLayoutPanel Suggestions(TextBox input) {
+            var row = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
+            row.Controls.Add(new Label { Text = "Sugestões", AutoSize = true, Margin = new Padding(0,7,6,0) });
+            var sites = new[] { "YouTube|youtube.com", "Instagram|instagram.com", "Facebook|facebook.com", "TikTok|tiktok.com" };
+            foreach (string site in sites) {
+                var item = site.Split('|');
+                var button = Button(item[0]);
+                button.Padding = new Padding(4,3,4,3);
+                button.Click += delegate {
+                    if (input.Lines.Any(line => string.Equals(line.Trim(),item[1],StringComparison.OrdinalIgnoreCase))) return;
+                    input.Lines = input.Lines.Where(line => !string.IsNullOrWhiteSpace(line)).Concat(new[] {item[1]}).ToArray();
+                    input.SelectionStart = input.TextLength; input.Focus();
+                };
+                row.Controls.Add(button);
+            }
+            return row;
+        }
+        public static TableLayoutPanel Grid() { return new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(24), BackColor = Canvas }; }
+        public static void Add(TableLayoutPanel grid, Control c, int height) {
+            int row = grid.RowCount++; grid.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent,100) : new RowStyle(SizeType.Absolute,height));
+            grid.Controls.Add(c,0,row);
+        }
+        // Linhas com botões devem usar AddActionRow. Uma altura fixa pode cortar o rodapé
+        // do botão porque o WinForms soma fonte, Padding e margens, inclusive com escala
+        // de tela. Ao exibir uma linha escondida, restaure SizeType.AutoSize.
+        // CheckActionRows verifica os diálogos e a tela principal no tamanho mínimo.
+        public static void AddActionRow(TableLayoutPanel grid, FlowLayoutPanel actions) {
+            actions.AutoSize = true;
+            actions.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            actions.WrapContents = false;
+            int row = grid.RowCount++;
+            grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            grid.Controls.Add(actions,0,row);
+        }
+        public static Label Label(string text, float size) { return new Label { Text = text, Font = new Font("Segoe UI",size), ForeColor = Ink, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }; }
+        public static Label Title(string text) {
+            var title = Label(text,21);
+            title.Font = new Font("Segoe UI Semibold",21);
+            return title;
+        }
+        public static Button Button(string text, bool primary = false) {
+            var button = new Button { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Padding = new Padding(12,5,12,5), UseVisualStyleBackColor = true };
+            if (primary) button.EnabledChanged += delegate { StyleAction(button,true); };
+            StyleAction(button,primary);
+            return button;
+        }
+        public static void StyleAction(Button button, bool primary) {
+            if (SystemInformation.HighContrast) return;
+            primary = primary && button.Enabled;
+            button.FlatStyle = FlatStyle.Flat; button.UseVisualStyleBackColor = false;
+            button.FlatAppearance.BorderColor = primary ? Accent : Border;
+            button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(8,76,66) : Color.FromArgb(227,239,234);
+            button.FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(7,64,56) : Color.FromArgb(212,232,223);
+            button.BackColor = primary ? Accent : Surface;
+            button.ForeColor = primary ? Color.White : Ink;
+        }
+        public static void SetActionRowVisible(FlowLayoutPanel row, bool visible) {
+            row.Visible = visible;
+            var grid = (TableLayoutPanel)row.Parent;
+            var style = grid.RowStyles[grid.GetRow(row)];
+            style.SizeType = visible ? SizeType.AutoSize : SizeType.Absolute;
+            if (!visible) style.Height = 0;
+        }
+    }
+
+    internal class Dashboard : Form {
+        readonly TextBox sites = new TextBox { Multiline = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical, AccessibleName = "Domínios a bloquear" };
+        readonly NumericUpDown minutes = new NumericUpDown { Minimum = 1, Maximum = 1440, Value = 45, AccessibleName = "Duração em minutos" };
+        readonly Label minutesLabel = new Label { Text = "Duração em minutos", AutoSize = true, Margin = new Padding(0,4,12,0) };
+        readonly Button action = UI.Button("Iniciar sessão",true);
+        readonly Button add = UI.Button("Adicionar sites…");
+        readonly Label listLabel = UI.Label("",10);
+        readonly Label heading = UI.Title("Preparar sessão");
+        readonly Label countdown = UI.Label("",42);
+        readonly Label clockDetail = UI.Label("",11);
+        readonly TableLayoutPanel hero = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(20,4,20,6), Margin = new Padding(3,3,3,8) };
+        readonly FlowLayoutPanel extensions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
+        readonly FlowLayoutPanel suggestions;
+        readonly FlowLayoutPanel profileRow = new FlowLayoutPanel { Dock = DockStyle.Fill };
+        readonly ComboBox profilePicker = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180, AccessibleName = "Perfil de foco" };
+        readonly ProfileStore profiles;
+        string manualSites;
+        decimal manualMinutes = 45;
+        string sessionDraft;
+        decimal draftMinutes;
+        bool loadingProfiles;
+        bool profilesReady;
+        readonly Label status = UI.Label("",10);
+        readonly Timer timer = new Timer();
+        Session active;
+        bool busy;
+        readonly Func<Session,SiteAction,int> apply;
+        readonly Func<Session> readSession;
+        static readonly string prefs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RitmoFoco","sites.txt");
+        public Dashboard(Func<Session,SiteAction,int> apply, Func<Session> readSession = null, ProfileStore profiles = null) {
+            this.apply = apply;
+            this.readSession = readSession ?? Session.Read;
+            this.profiles = profiles ?? new ProfileStore(Path.Combine(Path.GetDirectoryName(prefs),"profiles.xml"));
+            UI.Window(this,"Ritmo Foco",new Size(685,625),new Size(555,570));
+            StartPosition = FormStartPosition.CenterScreen; ShowInTaskbar = true;
+            var grid = UI.Grid(); Controls.Add(grid);
+            var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,52)); header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            var mark = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, Image = UI.AppIcon.ToBitmap(), Margin = new Padding(2,6,8,6) };
+            var brand = UI.Label("Ritmo Foco",13); brand.Font = new Font("Segoe UI Semibold",13);
+            header.Controls.Add(mark,0,0); header.Controls.Add(brand,1,0); UI.Add(grid,header,52);
+            hero.BackColor = UI.Hero;
+            heading.ForeColor = countdown.ForeColor = clockDetail.ForeColor = UI.HeroText;
+            countdown.Font = new Font("Consolas",42);
+            countdown.AccessibleName = "Tempo restante";
+            UI.Add(hero,heading,49); UI.Add(hero,countdown,76); UI.Add(hero,clockDetail,32);
+            UI.Add(grid,hero,100);
+
+            var manage = UI.Button("Gerenciar perfis…");
+            profileRow.Controls.Add(new Label { Text = "Perfil", AutoSize = true, Margin = new Padding(0,10,8,0) });
+            profilePicker.Margin = new Padding(3,6,9,3);
+            profileRow.Controls.Add(profilePicker); profileRow.Controls.Add(manage);
+            UI.AddActionRow(grid,profileRow);
+
+            listLabel.Font = new Font("Segoe UI Semibold",11);
+            UI.Add(grid,listLabel,34);
+            sites.Text = "youtube.com"; try { if (File.Exists(prefs)) sites.Text = File.ReadAllText(prefs); } catch (IOException) { }
+            UI.Input(sites);
+            manualSites = sites.Text;
+            UI.Add(grid,sites,0);
+            suggestions = UI.Suggestions(sites);
+            UI.AddActionRow(grid,suggestions);
+            var duration = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(0,6,0,0) };
+            duration.Controls.Add(minutesLabel); duration.Controls.Add(minutes);
+            duration.Controls.Add(add);
+            UI.AddActionRow(grid,duration);
+            extensions.Controls.Add(new Label { Text = "Estender foco",AutoSize = true, Margin = new Padding(0,10,8,0) });
+            foreach (int extra in new[] {5,10,15}) {
+                var button = UI.Button("+" + extra + " min");
+                button.Click += delegate { Execute(SiteAction.Extend,extra); };
+                extensions.Controls.Add(button);
+            }
+            UI.AddActionRow(grid,extensions);
+            status.ForeColor = UI.Muted;
+            UI.Add(grid,status,44);
+            var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
+            footer.Controls.Add(action); UI.AddActionRow(grid,footer);
+            profilePicker.SelectedIndexChanged += delegate { if (!loadingProfiles && active == null) ApplyProfile(); };
+            sites.TextChanged += delegate { if (active == null && profilePicker.SelectedIndex == 0) manualSites = sites.Text; };
+            minutes.ValueChanged += delegate { if (active == null && profilePicker.SelectedIndex == 0) manualMinutes = minutes.Value; };
+            manage.Click += delegate {
+                if (busy || active != null) return;
+                try {
+                    var selected = profilePicker.SelectedItem as FocusProfile;
+                    using (var editor = new ProfilesDialog(this.profiles, selected == null ? Guid.Empty : selected.Id, sites.Text, (int)minutes.Value)) {
+                        editor.ShowDialog(this);
+                        if (editor.ProfilesChanged) ReloadProfiles(editor.SelectedId);
+                    }
+                } catch (Exception ex) { MessageBox.Show(this,ex.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Warning); }
+            };
+            action.Click += delegate { Execute(active == null ? SiteAction.Start : SiteAction.Stop); };
+            add.Click += delegate { Execute(SiteAction.Add); };
+            timer.Tick += delegate { if (!RefreshClock()) Sync(); }; Activated += delegate { if (!busy) Sync(); };
+            FormClosed += delegate { timer.Dispose(); }; Sync();
+        }
+        void ReloadProfiles(Guid id) {
+            var items = profiles.Load();
+            loadingProfiles = true;
+            profilePicker.Items.Clear(); profilePicker.Items.Add("Sessão avulsa");
+            profilePicker.Items.AddRange(items.OrderBy(item => item.Name,StringComparer.CurrentCultureIgnoreCase).ToArray());
+            var selected = items.FirstOrDefault(item => item.Id == id);
+            profilePicker.SelectedItem = selected == null ? profilePicker.Items[0] : (object)selected;
+            loadingProfiles = false;
+            profilesReady = true;
+            if (active == null) ApplyProfile();
+        }
+        void ApplyProfile() {
+            var selected = profilePicker.SelectedItem as FocusProfile;
+            sites.Text = selected == null ? manualSites : string.Join(Environment.NewLine,selected.Sites);
+            minutes.Value = selected == null ? manualMinutes : selected.Minutes;
+        }
+        bool RefreshClock() {
+            double seconds = active == null ? 0 : (active.End - DateTime.UtcNow).TotalSeconds;
+            var remaining = TimeSpan.FromSeconds(Math.Max(0,Math.Ceiling(seconds)));
+            string value = ((int)remaining.TotalHours).ToString("00") + remaining.ToString(@"\:mm\:ss");
+            if (countdown.Text != value) countdown.Text = value;
+            return seconds > 0;
+        }
+        void Sync() {
+            timer.Stop();
+            try {
+                bool wasActive = active != null;
+                var session = readSession();
+                if (!wasActive && session != null) { sessionDraft = sites.Text; draftMinutes = minutes.Value; }
+                active = session; bool on = active != null;
+                if (!on && wasActive) { sites.Text = sessionDraft; minutes.Value = draftMinutes; }
+                sites.ReadOnly = on; minutes.Enabled = !on; action.Enabled = !busy;
+                sites.TabStop = !on;
+                add.Visible = on; add.Enabled = on && !busy && active.End > DateTime.UtcNow;
+                suggestions.Enabled = !busy;
+                countdown.Visible = on;
+                extensions.Enabled = add.Enabled;
+                var layout = (TableLayoutPanel)hero.Parent;
+                layout.RowStyles[layout.GetRow(hero)].Height = on ? 181 : 102;
+                hero.RowStyles[hero.GetRow(countdown)].Height = on ? 76 : 0;
+                UI.SetActionRowVisible(suggestions,!on);
+                UI.SetActionRowVisible(extensions,on);
+                UI.SetActionRowVisible(profileRow,!on);
+                profileRow.Enabled = !busy;
+                minutes.Visible = minutesLabel.Visible = !on;
+                heading.Text = on ? "Sessão em andamento" : "Preparar sessão";
+                listLabel.Text = on ? "Sites bloqueados" : "Sites a bloquear   ·   um domínio por linha";
+                action.Text = on ? "Liberar antes do fim…" : "Iniciar sessão";
+                UI.StyleAction(action,!on);
+                if (on) {
+                    if (!sites.Lines.SequenceEqual(active.Sites)) sites.Lines = active.Sites;
+                    if (!wasActive) {
+                        sites.Select(0,0);
+                        if (sites.Focused && add.Enabled) add.Focus();
+                    }
+                    double remaining = (active.End - DateTime.UtcNow).TotalMilliseconds;
+                    RefreshClock();
+                    clockDetail.Text = remaining > 0 ? "Término às " + active.End.ToLocalTime().ToString("HH:mm") : "Tempo concluído";
+                    status.Text = remaining > 0 ? "O bloqueio continua ativo se você fechar a janela." : "Aguardando a liberação agendada pelo Windows.";
+                    if (remaining <= 0) action.Text = "Concluir liberação";
+                    timer.Interval = remaining > 0 ? 250 : 5000; timer.Start();
+                } else {
+                    clockDetail.Text = "Escolha um perfil ou monte sua lista de bloqueio.";
+                    status.Text = "Ajustes feitos aqui valem para esta sessão.";
+                    if (!profilesReady) {
+                        try { ReloadProfiles(Guid.Empty); }
+                        catch (Exception) { status.Text = "Não foi possível carregar os perfis salvos. Você ainda pode iniciar uma sessão avulsa."; }
+                    }
+                }
+            } catch (Exception e) { add.Enabled = action.Enabled = false; status.Text = "Falha ao ler a sessão: " + e.Message; }
+        }
+        async void Execute(SiteAction operation, int extra = 0) {
+            if (busy) return;
+            busy = true; profileRow.Enabled = extensions.Enabled = add.Enabled = action.Enabled = false;
+            try {
+                Session current = readSession();
+                if (operation == SiteAction.Start) {
+                    if (current != null) return;
+                    current = new Session { Id = Guid.NewGuid().ToString("N"), Sites = Session.DomainLines(sites.Text), End = DateTime.UtcNow.AddMinutes((double)minutes.Value) };
+                } else if (current == null || active == null || current.Id != active.Id) return;
+                else if (operation == SiteAction.Extend) current.ExtensionMinutes = extra;
+                else if (operation == SiteAction.Add) {
+                    using (var editor = new AddSites(current.Sites)) {
+                        if (editor.ShowDialog(this) != DialogResult.OK) return;
+                        current.Sites = editor.Domains;
+                    }
+                }
+                int result = await System.Threading.Tasks.Task.Run(() => apply(current,operation));
+                if (result == 15) return;
+                if (result != 0) throw new InvalidOperationException(result == 13 ? "Já existe uma entrada no arquivo hosts para um desses domínios. Escolha outro domínio ou revise a entrada existente." :
+                    result == 12 ? "Outra sessão já está ativa." : result == 14 ? "A sessão já terminou. Confira a lista antes de iniciar outra." :
+                    result == 16 ? "A lista completa pode ter até 50 domínios e 2.000 caracteres." :
+                    result == 17 ? "O tempo restante pode chegar a 24 horas." : "O Windows não concluiu a alteração. Confira a permissão de administrador, o Agendador de Tarefas e o acesso ao arquivo hosts.");
+                if (operation == SiteAction.Start || operation == SiteAction.Add) {
+                    var updated = readSession();
+                    if (updated != null && updated.Id == current.Id)
+                        try { Directory.CreateDirectory(Path.GetDirectoryName(prefs)); File.WriteAllLines(prefs,updated.Sites); } catch (Exception) { /* Preferences are optional. */ }
+                }
+            } catch (Win32Exception e) { MessageBox.Show(this,e.NativeErrorCode == 1223 ? "Permissão cancelada." : e.Message, Text); }
+            catch (Exception e) { MessageBox.Show(this,e.Message,Text); }
+            finally { busy = false; if (!IsDisposed) Sync(); }
+        }
+    }
+    internal static class Program {
+        internal static bool InstalledPath(string executable) {
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Ritmo Foco");
+            string expected = Path.Combine(folder,"RitmoFoco.exe");
+            if (!string.Equals(Path.GetFullPath(executable),expected,StringComparison.OrdinalIgnoreCase)) return false;
+            const FileSystemRights writes = FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.WriteAttributes |
+                FileSystemRights.WriteExtendedAttributes | FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles |
+                FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
+            foreach (string path in new[] {folder,expected}) {
+                bool directory = path == folder;
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return false;
+                FileSystemSecurity security = directory ? (FileSystemSecurity)Directory.GetAccessControl(path) : File.GetAccessControl(path);
+                var owner = (SecurityIdentifier)security.GetOwner(typeof(SecurityIdentifier));
+                if (!TrustedInstallerWriter(owner)) return false;
+                foreach (FileSystemAccessRule ace in security.GetAccessRules(true,true,typeof(SecurityIdentifier))) {
+                    if ((ace.PropagationFlags & PropagationFlags.InheritOnly) != 0 || ace.AccessControlType != AccessControlType.Allow) continue;
+                    if ((ace.FileSystemRights & writes) != 0 && !TrustedInstallerWriter((SecurityIdentifier)ace.IdentityReference)) return false;
+                }
+            }
+            return true;
+        }
+        static bool TrustedInstallerWriter(SecurityIdentifier sid) {
+            return sid.IsWellKnown(WellKnownSidType.LocalSystemSid) || sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid);
+        }
+        [STAThread] static int Main(string[] args) {
+            Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
+            try {
+                if (!InstalledPath(Application.ExecutablePath)) {
+                    if (args.Length == 0) MessageBox.Show("Instale o Ritmo Foco antes de abrir. Use o atalho criado no menu Iniciar.", "Ritmo Foco");
+                    return 10;
+                }
+                if (args.Length == 1 && args[0] == "--recuperar") {
+                    using (var identity = WindowsIdentity.GetCurrent())
+                        return identity.IsSystem ? Session.RecoverExpired() : 10;
+                }
+                if (args.Length != 0) return Autorizacao.Run(args);
+                using (var permission = Autorizacao.Open())
+                using (var form = new Dashboard(permission.Apply)) Application.Run(form);
+                return 0;
+            } catch (Win32Exception e) {
+                if (e.NativeErrorCode != 1223) MessageBox.Show(e.Message, "Ritmo Foco");
+            } catch (Exception e) { if (args.Length == 0) MessageBox.Show(e.Message, "Ritmo Foco"); }
+            return 1;
+        }
+    }
+}

@@ -1,0 +1,19 @@
+Ritmo Foco para Windows x64
+
+Instale pelo Windows PowerShell de 64 bits como administrador. Use o comando do README ou do arquivo Instalação.txt que acompanha o pacote compilado. Abra Ritmo Foco pelo menu Iniciar. A autorização vale enquanto o aplicativo estiver aberto. Informe um domínio por linha, escolha o número de minutos e clique em Iniciar sessão. Você pode iniciar e encerrar várias sessões durante essa abertura. Ao fechar o aplicativo, o auxiliar administrativo termina. Na próxima abertura, o Windows poderá pedir a autorização novamente.
+
+Durante o foco, a lista “Sites bloqueados até o fim da sessão” mostra os domínios já protegidos. Clique em Adicionar sites, digite um novo domínio por linha e confirme em Bloquear sites. O horário final continua o mesmo. Para retirar um site, aguarde a sessão terminar ou encerre a sessão antecipadamente.
+
+A tela mostra quanto tempo falta. Use +5 min, +10 min ou +15 min para somar tempo ao prazo atual. Você pode repetir até o limite de 24 horas restantes. Os atalhos em Sugestões preenchem a lista com domínios de sites comuns.
+
+Antes de iniciar, selecione Trabalho, Estudo ou outro perfil para preencher os sites e a duração. Estudo deixa o YouTube disponível para aulas. Em Gerenciar perfis você pode criar, editar, renomear e excluir perfis. Sessão avulsa guarda seu rascunho enquanto a janela estiver aberta. Alterações feitas na tela principal ou durante um bloqueio valem para a sessão. Para mudar um perfil salvo, use Gerenciar perfis.
+
+Para encerrar antes, clique em Liberar antes do fim e digite o texto destacado. A próxima letra fica marcada. Uma letra incorreta não avança, e Backspace volta um caractere. Ao completar o texto, clique em Encerrar sessão.
+
+O aplicativo acrescenta entradas IPv4 e IPv6 ao arquivo hosts do Windows. Inclui a versão com www e alguns endereços adicionais do YouTube, como youtu.be, m.youtube.com e music.youtube.com. Para outros subdomínios, informe o endereço específico em outra linha. O bloqueio se aplica a novas conexões que consultam a resolução de nomes do Windows. Uma conexão já aberta ou um vídeo carregado pode continuar. Aplicativos que resolvem nomes fora do computador, como alguns proxies, podem ignorar essas entradas.
+
+O Agendador de Tarefas executa a liberação mesmo com a janela fechada. A tarefa de recuperação instalada separadamente verifica sessões vencidas ao iniciar o computador e a cada cinco minutos. Se houver atraso, reabra o aplicativo e clique em Concluir liberação. O aplicativo remove as entradas que criou e limpa o cache DNS do Windows. Uma entrada já existente para o mesmo domínio impede o início até que o conflito seja resolvido.
+
+O projeto usa C# com Windows Forms e .NET Framework. O script local Session.ps1 cuida das alterações administrativas. Durante a sessão, a cópia do script fica na pasta protegida do hosts. Ao concluir a sessão, o script remove a tarefa e sua cópia. A última lista de sites é guardada no perfil do usuário. O campo de digitação recebe caracteres do teclado e não possui operação de colar. A proposta é ajudar a manter um compromisso pessoal.
+
+Para compilar o projeto em Windows x64, extraia todos os arquivos e execute Compilar.cmd. A compilação usa o compilador do .NET Framework 4.x do Windows. TestSession.ps1 verifica o mecanismo de bloqueio em um arquivo temporário. Check.cs contém os testes da entrada de texto e inicialização das janelas.
