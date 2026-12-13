@@ -51,7 +51,8 @@ namespace RitmoFoco {
         }
 
         public int Apply(Session session, SiteAction operation) {
-            string verb = operation == SiteAction.Start ? "--iniciar" : operation == SiteAction.Add ? "--adicionar" :
+            string verb = operation == SiteAction.GuidedStart ? "--testar" :
+                operation == SiteAction.Start ? "--iniciar" : operation == SiteAction.Add ? "--adicionar" :
                 operation == SiteAction.Extend ? "--estender" : "--liberar";
             string request = verb + " " + session.Id;
             if (operation == SiteAction.Start) request += " " + session.End.Ticks.ToString(CultureInfo.InvariantCulture);

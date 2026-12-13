@@ -15,18 +15,19 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Ritmo Foco")]
 [assembly: AssemblyProduct("Ritmo Foco")]
-[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyVersion("1.7.0.0")]
 
 namespace RitmoFoco {
-    internal enum SiteAction { Start, Add, Extend, Stop }
+    internal enum SiteAction { Start, GuidedStart, Add, Extend, Stop }
     internal class Session {
         public string Id;
         public DateTime End;
         public string[] Sites;
         public int ExtensionMinutes;
+        internal static readonly string HostsPath = Path.Combine(Environment.SystemDirectory, @"drivers\etc\hosts");
 
         public static Session Read() {
-            string path = Path.Combine(Environment.SystemDirectory, @"drivers\etc\hosts");
+            string path = HostsPath;
             if (!File.Exists(path)) return null;
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             using (var reader = new StreamReader(stream)) {
@@ -93,6 +94,7 @@ namespace RitmoFoco {
         public static int Change(string[] args) {
             if (args.Length < 2 || !Regex.IsMatch(args[1], @"\A[a-f0-9]{32}\z")) return 10;
             bool start = args[0] == "--iniciar";
+            bool trial = args[0] == "--testar" && args.Length == 2;
             bool add = args[0] == "--adicionar";
             bool extend = args[0] == "--estender";
             bool recover = args[0] == "--recuperar" && args.Length == 2;
@@ -100,7 +102,9 @@ namespace RitmoFoco {
             string script = Path.Combine(Environment.SystemDirectory, @"drivers\etc\RitmoFoco-" + id + ".ps1");
             string options;
             string originalScript = script;
-            if (recover) {
+            if (trial) {
+                options = " -operation trial -siteCsv " + GuidedTrial.Site + " -hostCsv " + string.Join(",",GuidedTrial.Domains);
+            } else if (recover) {
                 script = Path.Combine(Path.GetDirectoryName(script), "RitmoFoco-recovery-" + Guid.NewGuid().ToString("N") + ".ps1");
                 options = " -operation expire";
             } else if ((start && args.Length == 4) || ((add || extend) && args.Length == 3)) {
@@ -132,7 +136,7 @@ namespace RitmoFoco {
                 if (current.End <= DateTime.UtcNow) return RecoverExpired();
                 options = " -operation stop";
             } else return 10;
-            if (start || add || extend || recover) {
+            if (start || trial || add || extend || recover) {
                 using (var output = new FileStream(script, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Session.ps1"))
                     resource.CopyTo(output);
@@ -146,13 +150,13 @@ namespace RitmoFoco {
             info.EnvironmentVariables["PSModulePath"] = Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\Modules");
             int code;
             try { using (Process p = Process.Start(info)) { p.WaitForExit(); code = p.ExitCode; } }
-            catch { if (start) File.Delete(script); throw; }
+            catch { if (start || trial) File.Delete(script); throw; }
             finally { if (add || extend || recover) File.Delete(script); }
             if (recover && code == 0) {
                 var current = Read();
                 if (current == null || current.Id != id) File.Delete(originalScript);
             }
-            if (start && code != 0) File.Delete(script);
+            if ((start || trial) && code != 0) File.Delete(script);
             return code;
         }
     }
@@ -373,6 +377,8 @@ namespace RitmoFoco {
         readonly Label minutesLabel = new Label { Text = "Duração em minutos", AutoSize = true, Margin = new Padding(0,4,12,0) };
         readonly Button action = UI.Button("Iniciar sessão",true);
         readonly Button add = UI.Button("Adicionar sites…");
+        readonly Button trialButton = UI.Button("Teste de 1 minuto…");
+        readonly Button floatingToggle = UI.Button("Ocultar cronômetro");
         readonly Label listLabel = UI.Label("",10);
         readonly Label heading = UI.Title("Preparar sessão");
         readonly Label countdown = UI.Label("",42);
@@ -391,6 +397,12 @@ namespace RitmoFoco {
         bool profilesReady;
         readonly Label status = UI.Label("",10);
         readonly Timer timer = new Timer();
+        readonly string trialReceipt;
+        string trialId;
+        bool checkingTrial;
+        ReleaseCheck? trialResult;
+        FloatingClock floatingClock;
+        bool floatingHidden;
         Session active;
         bool busy;
         readonly Func<Session,SiteAction,int> apply;
@@ -399,6 +411,8 @@ namespace RitmoFoco {
         public Dashboard(Func<Session,SiteAction,int> apply, Func<Session> readSession = null, ProfileStore profiles = null) {
             this.apply = apply;
             this.readSession = readSession ?? Session.Read;
+            trialReceipt = readSession == null ? Path.Combine(Path.GetDirectoryName(prefs),"teste-guiado.txt") : null;
+            trialId = GuidedTrial.ReadReceipt(trialReceipt);
             this.profiles = profiles ?? new ProfileStore(Path.Combine(Path.GetDirectoryName(prefs),"profiles.xml"));
             UI.Window(this,"Ritmo Foco",new Size(685,625),new Size(555,570));
             StartPosition = FormStartPosition.CenterScreen; ShowInTaskbar = true;
@@ -443,7 +457,8 @@ namespace RitmoFoco {
             status.ForeColor = UI.Muted;
             UI.Add(grid,status,44);
             var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
-            footer.Controls.Add(action); UI.AddActionRow(grid,footer);
+            footer.Controls.Add(action); footer.Controls.Add(trialButton); footer.Controls.Add(floatingToggle);
+            UI.AddActionRow(grid,footer);
             profilePicker.SelectedIndexChanged += delegate { if (!loadingProfiles && active == null) ApplyProfile(); };
             sites.TextChanged += delegate { if (active == null && profilePicker.SelectedIndex == 0) manualSites = sites.Text; };
             minutes.ValueChanged += delegate { if (active == null && profilePicker.SelectedIndex == 0) manualMinutes = minutes.Value; };
@@ -459,8 +474,16 @@ namespace RitmoFoco {
             };
             action.Click += delegate { Execute(active == null ? SiteAction.Start : SiteAction.Stop); };
             add.Click += delegate { Execute(SiteAction.Add); };
+            trialButton.Click += delegate {
+                if (busy || checkingTrial || active != null) return;
+                using (var preview = new TrialPreview())
+                    if (preview.ShowDialog(this) == DialogResult.OK) Execute(SiteAction.GuidedStart);
+            };
+            floatingToggle.Click += delegate { floatingHidden = !floatingHidden; UpdateFloatingClock(); };
             timer.Tick += delegate { if (!RefreshClock()) Sync(); }; Activated += delegate { if (!busy) Sync(); };
-            FormClosed += delegate { timer.Dispose(); }; Sync();
+            Shown += delegate { UpdateFloatingClock(); };
+            Disposed += delegate { timer.Dispose(); if (floatingClock != null) floatingClock.Dispose(); };
+            Sync();
         }
         void ReloadProfiles(Guid id) {
             var items = profiles.Load();
@@ -483,19 +506,85 @@ namespace RitmoFoco {
             var remaining = TimeSpan.FromSeconds(Math.Max(0,Math.Ceiling(seconds)));
             string value = ((int)remaining.TotalHours).ToString("00") + remaining.ToString(@"\:mm\:ss");
             if (countdown.Text != value) countdown.Text = value;
+            if (floatingClock != null && floatingClock.Visible)
+                floatingClock.UpdateDisplay(value,seconds > 0 ? (trialId == active.Id ? "Teste guiado" : "Tempo de foco restante") : "Aguardando liberação");
             return seconds > 0;
+        }
+        string TrialStatus() {
+            if (checkingTrial) return "Verificando a liberação dos endereços do teste…";
+            if (trialResult == ReleaseCheck.Confirmed) return "Sites liberados. O acesso por HTTPS voltou nos dois endereços.";
+            if (trialResult == ReleaseCheck.AccessUnconfirmed) return "As regras do teste foram removidas. O acesso por HTTPS ainda não foi confirmado.";
+            if (trialResult == ReleaseCheck.BlockRemaining) return "Ainda há regras de bloqueio para os endereços do teste.";
+            return "Não foi possível conferir a liberação do teste agora.";
+        }
+        void UpdateFloatingClock() {
+            bool showControl = active != null || checkingTrial || trialResult.HasValue;
+            floatingToggle.Visible = showControl;
+            floatingToggle.Text = floatingHidden ? "Mostrar cronômetro" : "Ocultar cronômetro";
+            if (!showControl || floatingHidden || !Visible) {
+                if (floatingClock != null) floatingClock.Hide();
+                return;
+            }
+            if (floatingClock == null || floatingClock.IsDisposed) {
+                floatingClock = new FloatingClock();
+                floatingClock.FormClosing += delegate(object sender, FormClosingEventArgs args) {
+                    if (args.CloseReason != CloseReason.UserClosing) return;
+                    args.Cancel = true;
+                    floatingHidden = true;
+                    UpdateFloatingClock();
+                };
+                floatingClock.PlaceOn(Screen.FromControl(this));
+            }
+            if (active != null) {
+                floatingClock.UpdateDisplay(countdown.Text,active.End <= DateTime.UtcNow ? "Aguardando liberação" :
+                    active.Id == trialId ? "Teste guiado" : "Tempo de foco restante");
+            } else if (checkingTrial) {
+                floatingClock.UpdateDisplay("Verificando…","Consultando o Windows e o HTTPS");
+            } else {
+                floatingClock.UpdateDisplay(trialResult == ReleaseCheck.Confirmed ? "Sites liberados" : "Teste encerrado",
+                    trialResult == ReleaseCheck.Confirmed ? "Acesso por HTTPS confirmado" : "Acesso ainda não confirmado");
+            }
+            if (!floatingClock.Visible) floatingClock.Show();
+        }
+        async void VerifyTrial(string id) {
+            checkingTrial = true;
+            action.Enabled = trialButton.Enabled = false;
+            status.Text = TrialStatus();
+            UpdateFloatingClock();
+            try {
+                trialResult = await System.Threading.Tasks.Task.Run(() => {
+                    var result = GuidedTrial.VerifyRelease(Session.HostsPath,id,GuidedTrial.CheckHttps);
+                    if (result != ReleaseCheck.AccessUnconfirmed) return result;
+                    System.Threading.Thread.Sleep(1400);
+                    return GuidedTrial.VerifyRelease(Session.HostsPath,id,GuidedTrial.CheckHttps);
+                });
+                if (trialResult != ReleaseCheck.BlockRemaining) GuidedTrial.ClearReceipt(trialReceipt,id);
+            } catch (Exception) {
+                trialResult = ReleaseCheck.VerificationUnavailable;
+            } finally {
+                checkingTrial = false;
+                trialId = null;
+                if (!IsDisposed && !Disposing) Sync();
+            }
         }
         void Sync() {
             timer.Stop();
             try {
                 bool wasActive = active != null;
                 var session = readSession();
-                if (!wasActive && session != null) { sessionDraft = sites.Text; draftMinutes = minutes.Value; }
+                if (!wasActive && session != null) {
+                    sessionDraft = sites.Text; draftMinutes = minutes.Value;
+                    floatingHidden = false;
+                    trialResult = null;
+                }
                 active = session; bool on = active != null;
+                bool guided = on && active.Id == trialId;
                 if (!on && wasActive) { sites.Text = sessionDraft; minutes.Value = draftMinutes; }
-                sites.ReadOnly = on; minutes.Enabled = !on; action.Enabled = !busy;
+                sites.ReadOnly = on; minutes.Enabled = !on; action.Enabled = !busy && !checkingTrial;
+                trialButton.Visible = !on && !checkingTrial;
+                trialButton.Enabled = !busy;
                 sites.TabStop = !on;
-                add.Visible = on; add.Enabled = on && !busy && active.End > DateTime.UtcNow;
+                add.Visible = on && !guided; add.Enabled = on && !guided && !busy && active.End > DateTime.UtcNow;
                 suggestions.Enabled = !busy;
                 countdown.Visible = on;
                 extensions.Enabled = add.Enabled;
@@ -503,11 +592,11 @@ namespace RitmoFoco {
                 layout.RowStyles[layout.GetRow(hero)].Height = on ? 181 : 102;
                 hero.RowStyles[hero.GetRow(countdown)].Height = on ? 76 : 0;
                 UI.SetActionRowVisible(suggestions,!on);
-                UI.SetActionRowVisible(extensions,on);
+                UI.SetActionRowVisible(extensions,on && !guided);
                 UI.SetActionRowVisible(profileRow,!on);
                 profileRow.Enabled = !busy;
                 minutes.Visible = minutesLabel.Visible = !on;
-                heading.Text = on ? "Sessão em andamento" : "Preparar sessão";
+                heading.Text = guided ? "Teste guiado" : on ? "Sessão em andamento" : "Preparar sessão";
                 listLabel.Text = on ? "Sites bloqueados" : "Sites a bloquear   ·   um domínio por linha";
                 action.Text = on ? "Liberar antes do fim…" : "Iniciar sessão";
                 UI.StyleAction(action,!on);
@@ -520,25 +609,31 @@ namespace RitmoFoco {
                     double remaining = (active.End - DateTime.UtcNow).TotalMilliseconds;
                     RefreshClock();
                     clockDetail.Text = remaining > 0 ? "Término às " + active.End.ToLocalTime().ToString("HH:mm") : "Tempo concluído";
-                    status.Text = remaining > 0 ? "O bloqueio continua ativo se você fechar a janela." : "Aguardando a liberação agendada pelo Windows.";
+                    status.Text = remaining > 0 ? (guided ? "Ao final, o Ritmo Foco verifica o acesso aos dois endereços." :
+                        "O bloqueio continua ativo se você fechar a janela.") : "Aguardando a liberação agendada pelo Windows.";
                     if (remaining <= 0) action.Text = "Concluir liberação";
                     timer.Interval = remaining > 0 ? 250 : 5000; timer.Start();
                 } else {
                     clockDetail.Text = "Escolha um perfil ou monte sua lista de bloqueio.";
-                    status.Text = "Ajustes feitos aqui valem para esta sessão.";
+                    status.Text = checkingTrial || trialResult.HasValue ? TrialStatus() : "Ajustes feitos aqui valem para esta sessão.";
                     if (!profilesReady) {
                         try { ReloadProfiles(Guid.Empty); }
                         catch (Exception) { status.Text = "Não foi possível carregar os perfis salvos. Você ainda pode iniciar uma sessão avulsa."; }
                     }
                 }
+                UpdateFloatingClock();
+                if (!on && !busy && !checkingTrial && trialId != null) VerifyTrial(trialId);
             } catch (Exception e) { add.Enabled = action.Enabled = false; status.Text = "Falha ao ler a sessão: " + e.Message; }
         }
         async void Execute(SiteAction operation, int extra = 0) {
-            if (busy) return;
+            if (busy || checkingTrial) return;
             busy = true; profileRow.Enabled = extensions.Enabled = add.Enabled = action.Enabled = false;
             try {
                 Session current = readSession();
-                if (operation == SiteAction.Start) {
+                if (operation == SiteAction.GuidedStart) {
+                    if (current != null) return;
+                    current = new Session { Id = Guid.NewGuid().ToString("N") };
+                } else if (operation == SiteAction.Start) {
                     if (current != null) return;
                     current = new Session { Id = Guid.NewGuid().ToString("N"), Sites = Session.DomainLines(sites.Text), End = DateTime.UtcNow.AddMinutes((double)minutes.Value) };
                 } else if (current == null || active == null || current.Id != active.Id) return;
@@ -555,7 +650,12 @@ namespace RitmoFoco {
                     result == 12 ? "Outra sessão já está ativa." : result == 14 ? "A sessão já terminou. Confira a lista antes de iniciar outra." :
                     result == 16 ? "A lista completa pode ter até 50 domínios e 2.000 caracteres." :
                     result == 17 ? "O tempo restante pode chegar a 24 horas." : "O Windows não concluiu a alteração. Confira a permissão de administrador, o Agendador de Tarefas e o acesso ao arquivo hosts.");
-                if (operation == SiteAction.Start || operation == SiteAction.Add) {
+                if (operation == SiteAction.GuidedStart) {
+                    trialId = current.Id;
+                    trialResult = null;
+                    floatingHidden = false;
+                    GuidedTrial.SaveReceipt(trialReceipt,trialId);
+                } else if (operation == SiteAction.Start || operation == SiteAction.Add) {
                     var updated = readSession();
                     if (updated != null && updated.Id == current.Id)
                         try { Directory.CreateDirectory(Path.GetDirectoryName(prefs)); File.WriteAllLines(prefs,updated.Sites); } catch (Exception) { /* Preferences are optional. */ }

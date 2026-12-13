@@ -48,6 +48,17 @@ namespace RitmoFoco {
                             "Active button fits at " + size.Width + "x" + size.Height + ": " + title);
                     }
                 }
+                var floating = Application.OpenForms.OfType<FloatingClock>().Single();
+                form.WindowState = FormWindowState.Minimized;
+                Application.DoEvents();
+                Assert(floating.Visible,"The floating timer stays visible when the main window is minimized");
+                floating.Close();
+                Assert(!floating.Visible && !floating.IsDisposed,"Closing the floating timer only hides it");
+                form.WindowState = FormWindowState.Normal;
+                var showClock = grid.Controls.OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.OfType<Button>())
+                    .Single(button => button.Text == "Mostrar cronômetro");
+                showClock.PerformClick();
+                Assert(floating.Visible,"The floating timer can be shown again from the main window");
             }
         }
         static void CheckActionRows() {
@@ -143,12 +154,52 @@ namespace RitmoFoco {
                 "An expired session does not need any challenge");
             Assert(!Program.InstalledPath(Application.ExecutablePath),"An executable in the build folder cannot act as the installed broker");
         }
-        [STAThread] static void Main() {
+        static void CheckGuidedTrial() {
+            string temp = Path.GetTempFileName();
+            string id = Guid.NewGuid().ToString("N");
+            var domains = GuidedTrial.Domains;
+            try {
+                using (var preview = new TrialPreview()) {
+                    preview.Opacity = 0; preview.Show(); preview.Size = preview.MinimumSize; preview.PerformLayout();
+                    var grid = (TableLayoutPanel)preview.Controls[0];
+                    var list = grid.Controls.OfType<ListBox>().Single();
+                    Assert(list.Items.Cast<string>().SequenceEqual(domains) && list.ClientRectangle.Height >= list.ItemHeight * domains.Length,
+                        "Preview shows every domain the test will affect");
+                    foreach (var button in grid.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>())
+                        Assert(button.Parent.ClientRectangle.Contains(button.Bounds),"Preview button fits at minimum size: " + button.Text);
+                }
+                using (var floating = new FloatingClock()) {
+                    floating.Opacity = 0; floating.Show();
+                    floating.UpdateDisplay("00:01:00","Teste guiado");
+                    var clock = ((TableLayoutPanel)floating.Controls[0]).Controls.OfType<Label>().First();
+                    Assert(floating.TopMost && !floating.ShowInTaskbar && clock.Text == "00:01:00","Floating timer shows remaining time above other windows");
+                }
+                GuidedTrial.SaveReceipt(temp,id);
+                Assert(GuidedTrial.ReadReceipt(temp) == id,"Reopening the app can resume a pending verification");
+                GuidedTrial.ClearReceipt(temp,id);
+                Assert(!File.Exists(temp),"Completed verification removes its receipt");
+                File.WriteAllText(temp,":: www.example.org # RitmoFoco-v1 " + id + "\r\n");
+                Assert(GuidedTrial.VerifyRelease(temp,id,delegate { throw new Exception("HTTPS ran while a rule remained"); }) == ReleaseCheck.BlockRemaining,
+                    "Remaining hosts rule prevents the verified state");
+                File.WriteAllText(temp,"127.0.0.1 localhost\r\n");
+                Assert(GuidedTrial.VerifyRelease(temp,id,name => name == domains[0]) == ReleaseCheck.AccessUnconfirmed,
+                    "Removal alone does not confirm access");
+                int requests = 0;
+                Assert(GuidedTrial.VerifyRelease(temp,id,delegate { requests++; return true; }) == ReleaseCheck.Confirmed && requests == domains.Length,
+                    "Verification requires HTTPS success for each demo address");
+            } finally { File.Delete(temp); }
+        }
+        [STAThread] static void Main(string[] args) {
+            if (args.Length == 1 && args[0] == "--https-guiado") {
+                Assert(GuidedTrial.VerifyRelease(Session.HostsPath,null,GuidedTrial.CheckHttps) == ReleaseCheck.Confirmed,"Real Windows verification reached both HTTPS endpoints");
+                return;
+            }
             CheckConnection();
             CheckSessionLayout();
             CheckActionRows();
             CheckChallengeSpace();
             CheckPrivilegedRelease();
+            CheckGuidedTrial();
             CheckProfiles();
             var names = Session.Domains("YouTube.Com\r\nyoutube.com, notícias.com.br;forum.example.org");
             Assert(names.Length==3 && names[1].StartsWith("xn--"),"Domain normalization");

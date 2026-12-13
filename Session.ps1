@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('start','add','extend','expire','stop')][string]$operation,
+    [ValidateSet('start','trial','add','extend','expire','stop')][string]$operation,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$sessionId,
     [long]$until, [string]$siteCsv, [string]$hostCsv
 )
@@ -31,13 +31,14 @@ function Change-Session($path, $mode, $id, $ticks, $sites, $names, $register) {
         if ($raw.StartsWith($bom, [StringComparison]::Ordinal)) { $prefix = $bom; $raw = $raw.Substring(3) }
         $marker = '(?m)^# RitmoFoco-v1 ([a-f0-9]{32}) ([0-9]+) ([a-z0-9.,-]+)\r?$'
         $current = [regex]::Match($raw, $marker)
-        if ($mode -in @('start','add')) {
+        if ($mode -in @('start','trial','add')) {
             if ($mode -eq 'add') {
                 if (!$current.Success -or $current.Groups[1].Value -ne $id) { return 14 }
                 $ticks = [long]$current.Groups[2].Value
                 $sites = @(@($current.Groups[3].Value -split ',') + @($sites) | Select-Object -Unique)
                 if ($sites.Count -gt 50 -or ($sites -join ',').Length -gt 2000) { return 16 }
             } elseif ($current.Success) { return 12 }
+            if ($mode -eq 'trial') { $ticks = [DateTime]::UtcNow.AddMinutes(1).Ticks }
             if ([DateTime]::UtcNow.Ticks -ge $ticks) { return 14 }
             $included = @{}
             # A pre-existing mapping could take priority over the block.
@@ -78,7 +79,7 @@ function Change-Session($path, $mode, $id, $ticks, $sites, $names, $register) {
             $owned = '(?m)^(?:# RitmoFoco-v1 ' + $id + ' [0-9]+ [a-z0-9.,-]+|(?:0\.0\.0\.0|::) [a-z0-9.-]+ # RitmoFoco-v1 ' + $id + ')\r?(?:\n|$)'
             $next = [regex]::Replace($raw, $owned, '')
         } else { return 10 }
-        if ($mode -eq 'start') { & $register }
+        if ($mode -in @('start','trial')) { & $register $ticks }
         $live = if ([IO.File]::Exists($path)) { $enc.GetString([IO.File]::ReadAllBytes($path)) } else { '' }
         if (![string]::Equals($live, $original, [StringComparison]::Ordinal)) { throw 'Hosts changed during update' }
         Write-Hosts $path ($prefix + $next) $enc
@@ -111,7 +112,8 @@ function End-Definition($service) {
     $action.Arguments = '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' + $PSCommandPath + '" -operation expire -sessionId ' + $sessionId
     return $definition
 }
-function Register-End {
+function Register-End($deadline) {
+    $until = $deadline
     $service = Task-Service
     $definition = End-Definition $service
     $folder = $service.GetFolder('\')
@@ -147,7 +149,7 @@ function Invoke-Session {
         }
         return $code
     } catch {
-        if ($operation -eq 'start') {
+        if ($operation -in @('start','trial')) {
             try { (Task-Service).GetFolder('\').DeleteTask($task, 0) } catch { }
         }
         return 10

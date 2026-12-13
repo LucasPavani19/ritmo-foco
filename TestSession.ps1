@@ -54,6 +54,17 @@ try {
     Assert ((Change-Session $path extend $id 5 @() @() {}) -eq 14) 'Expired session cannot be extended'
     $code = Change-Session $path expire $id 0 @() @() {}
     Assert ($code -eq 0 -and (Contents) -ceq $base) 'Deadline releases session'
+    $trialStarted = [DateTime]::UtcNow
+    $code = Change-Session $path trial $id 0 @('example.org') @('example.org','www.example.org') {
+        param($deadline)
+        $script:trialDeadline = $deadline
+    }
+    $trial = Contents
+    Assert ($code -eq 0 -and $trialDeadline -ge $trialStarted.AddMinutes(1).Ticks -and $trialDeadline -le [DateTime]::UtcNow.AddMinutes(1).Ticks) 'Guided test schedules one minute'
+    Assert ($trial.Contains("# RitmoFoco-v1 $id $trialDeadline example.org") -and $trial.Contains("0.0.0.0 www.example.org # RitmoFoco-v1 $id")) 'Guided test applies the scheduled deadline and both addresses'
+    Assert ((Change-Session $path expire $id 0 @() @() {}) -eq 14 -and (Contents) -ceq $trial) 'Guided test stays blocked before the deadline'
+    [IO.File]::WriteAllBytes($path,$enc.GetBytes($trial.Replace([string]$trialDeadline, [string][DateTime]::UtcNow.AddSeconds(-1).Ticks)))
+    Assert ((Change-Session $path expire $id 0 @() @() {}) -eq 0 -and (Contents) -ceq $base) 'Guided test removes its actual mappings on expiry'
 } finally {
     if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }
     if ([IO.File]::Exists($path + '.ritmofoco.lock')) { [IO.File]::Delete($path + '.ritmofoco.lock') }

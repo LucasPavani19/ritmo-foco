@@ -17,6 +17,12 @@ Aplicativo de foco para Windows x64 com perfis locais, bloqueio temporário de d
 
 O código compila sem dependências externas usando o compilador do .NET Framework 4.x do Windows. A compilação de desenvolvimento ainda depende de certificado do editor para uma distribuição comercial assinada.
 
+## Teste guiado
+
+Abra **Teste de 1 minuto** na tela de preparação. A prévia lista os endereços de demonstração `example.org` e `www.example.org`. O teste usa o mesmo bloqueio das sessões normais. Na liberação, o app confere se as regras foram removidas e verifica o acesso aos dois endereços por HTTPS. Se a rede impedir a verificação, o app informa isso separadamente.
+
+O cronômetro flutuante fica acima das outras janelas durante a sessão. Use o X para ocultá-lo ou o botão **Mostrar cronômetro** para trazê-lo de volta. Se fechar o Ritmo Foco durante o teste, o Agendador de Tarefas continua cuidando da liberação e o app confere o resultado quando for reaberto.
+
 ## Segurança
 
 - A interface comum delega alterações do sistema a um auxiliar elevado. O auxiliar exibe e confere a frase antes de liberar uma sessão ativa.
