@@ -86,3 +86,7 @@ Para apagar seus dados locais, encerre o foco e o ciclo e escolha **Privacidade 
 ## Desenvolvimento e testes
 
 O projeto usa C# com Windows Forms e .NET Framework. Consulte o [guia de compilação e testes](docs/DESENVOLVIMENTO.md). Ao relatar um problema, informe a versão do Windows, o modo de foco e os passos para reproduzir. Oculte os domínios e dados pessoais das capturas.
+
+## Licença
+
+O código do Ritmo Foco usa a [licença MIT](LICENSE). As gravações têm [licenças próprias](Audio/LICENCAS.txt).

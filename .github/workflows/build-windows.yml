@@ -1,0 +1,67 @@
+name: Compilação Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compilar o Ritmo Foco
+        run: |
+          .\Compilar.cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Testar sessões e restauração
+        run: |
+          .\TestSession.ps1
+          .\TestRollback.ps1
+
+      - name: Instalar o compilador NSIS
+        run: |
+          choco install nsis --version=3.13.0 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Gerar instalador e conferir SHA-256
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          $version = (Get-Item -LiteralPath '.\RitmoFoco.exe').VersionInfo.ProductVersion
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
+              throw "A tag $env:GITHUB_REF_NAME precisa corresponder a v$version."
+          }
+          .\Compilar-Instalador.ps1 -Makensis $compiler
+          $setup = Get-Item -LiteralPath ".\dist\RitmoFoco-$version-Setup.exe"
+          $expectedHash = (Get-Content -LiteralPath '.\dist\SHA256SUMS.txt') -split '  ', 2
+          if ($expectedHash.Count -ne 2 -or $expectedHash[1] -cne $setup.Name -or
+              (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash -cne $expectedHash[0]) {
+              throw 'O SHA-256 do instalador nao corresponde ao manifesto.'
+          }
+          Copy-Item -LiteralPath 'LICENSE','Privacidade.txt','Audio\LICENCAS.txt' -Destination '.\dist'
+
+      - name: Disponibilizar pacote para revisão
+        uses: actions/upload-artifact@v4
+        with:
+          name: RitmoFoco-Windows-x64
+          path: |
+            dist/*-Setup.exe
+            dist/SHA256SUMS.txt
+            dist/LICENSE
+            dist/Privacidade.txt
+            dist/LICENCAS.txt
+          if-no-files-found: error
