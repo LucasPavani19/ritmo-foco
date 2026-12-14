@@ -19,7 +19,7 @@ jobs:
       run:
         shell: powershell
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.2
         with:
           persist-credentials: false
 
@@ -55,7 +55,7 @@ jobs:
           Copy-Item -LiteralPath 'LICENSE','Privacidade.txt','Audio\LICENCAS.txt' -Destination '.\dist'
 
       - name: Disponibilizar pacote para revisão
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.1
         with:
           name: RitmoFoco-Windows-x64
           path: |
