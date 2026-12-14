@@ -101,7 +101,6 @@ namespace RitmoFoco {
             duration.Controls.Add(new Label { Text = "Duração em minutos", AutoSize = true, Margin = new Padding(0,7,8,0) });
             duration.Controls.Add(minutes); UI.AddActionRow(grid,duration);
             UI.Add(grid,UI.Label("Sites a bloquear · um domínio por linha",10),29);
-            UI.Add(grid,sites,0); UI.AddActionRow(grid,UI.Suggestions(sites)); UI.Add(grid,feedback,40);
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
             var close = UI.Button("Fechar"); var save = UI.Button("Salvar perfil",true);
             close.DialogResult = DialogResult.Cancel; CancelButton = close;

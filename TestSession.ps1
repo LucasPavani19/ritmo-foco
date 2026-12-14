@@ -54,12 +54,35 @@ try {
     Assert ((Change-Session $path extend $id 5 @() @() {}) -eq 14) 'Expired session cannot be extended'
     $code = Change-Session $path expire $id 0 @() @() {}
     Assert ($code -eq 0 -and (Contents) -ceq $base) 'Deadline releases session'
+    $testSites = @('site.test')
+    $testNames = @('site.test','www.site.test')
+    $probe = Test-FocusBlock $path $id $testSites $testNames {}
+    Assert ($probe -eq 0 -and (Contents) -ceq $base) 'Instant test verifies mappings and releases them before returning'
+    $null = Change-Session $path start $id $ticks $testSites $testNames {}
+    $beforeProbe = Contents
+    $otherId = [guid]::NewGuid().ToString('N')
+    Assert ((Test-FocusBlock $path $otherId $testSites $testNames {}) -eq 12 -and (Contents) -ceq $beforeProbe) 'Instant test leaves a running session intact'
+    $null = Change-Session $path stop $id 0 @() @() {}
+    $unlimited = [datetime]::MaxValue.Ticks
+    $code = Change-Session $path start $id $unlimited $testSites $testNames { throw 'Unexpected deadline' }
+    Assert ($code -eq 0) 'Open-ended session starts without a scheduled expiry'
+    Assert ((Change-Session $path expire $id 0 @() @() {}) -eq 14) 'Recovery leaves an open-ended session active'
+    Assert ((Change-Session $path stop $id 0 @() @() {}) -eq 0 -and (Contents) -ceq $base) 'Explicit stop restores hosts for open-ended session'
+    $orphan = "0.0.0.0 site.test # RitmoFoco-v1 $id" + [Environment]::NewLine
+    [IO.File]::WriteAllBytes($path,$enc.GetBytes($orphan + $base))
+    Assert ((Change-Session $path expire $otherId 0 @() @() {}) -eq 0 -and (Contents) -ceq ($orphan + $base)) 'Orphan cleanup respects session identity'
+    Assert ((Change-Session $path expire $id 0 @() @() {}) -eq 0 -and (Contents) -ceq $base) 'Recovery removes orphan mappings after a missing header'
     $trialStarted = [DateTime]::UtcNow
     $code = Change-Session $path trial $id 0 @('example.org') @('example.org','www.example.org') {
         param($deadline)
         $script:trialDeadline = $deadline
     }
     $trial = Contents
+    Clear-FocusBlocks $path
+    Assert ((Contents) -ceq $base) 'Uninstall during focus preserves exact original bytes'
+    Clear-FocusBlocks $path
+    Assert ((Contents) -ceq $base) 'Uninstall cleanup is idempotent'
+    [IO.File]::WriteAllBytes($path,$enc.GetBytes($trial))
     Assert ($code -eq 0 -and $trialDeadline -ge $trialStarted.AddMinutes(1).Ticks -and $trialDeadline -le [DateTime]::UtcNow.AddMinutes(1).Ticks) 'Guided test schedules one minute'
     Assert ($trial.Contains("# RitmoFoco-v1 $id $trialDeadline example.org") -and $trial.Contains("0.0.0.0 www.example.org # RitmoFoco-v1 $id")) 'Guided test applies the scheduled deadline and both addresses'
     Assert ((Change-Session $path expire $id 0 @() @() {}) -eq 14 -and (Contents) -ceq $trial) 'Guided test stays blocked before the deadline'

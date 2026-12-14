@@ -1,35 +1,88 @@
 # Ritmo Foco
 
-Aplicativo de foco para Windows x64 com perfis locais, bloqueio temporário de domínios e confirmação por digitação para liberação antecipada.
+Escolha os sites que mais distraem você e reserve tempo para trabalhar ou estudar no Windows. Se a vontade de abrir um deles aparecer, o Ritmo Foco pede que você digite uma frase inteira antes de liberar o acesso.
 
-## Compilar e instalar
+**Windows x64 · Português do Brasil · Pré-lançamento 0.2.1-beta.1**
 
-1. No Windows x64, execute `Compilar.cmd`.
-2. No Windows PowerShell de 64 bits, aberto como administrador na pasta do projeto, execute o seguinte comando após conferir a origem do código.
+[Baixar a versão beta](https://github.com/LucasPavani19/ritmo-foco/releases/tag/v0.2.1-beta.1) · [Instalação](#instalação) · [Permissões](#por-que-o-windows-pede-permissão) · [Política de privacidade](Privacidade.txt)
 
-   ```powershell
-   .\Instalar.ps1 -Sha256 (Get-FileHash -LiteralPath .\RitmoFoco.exe -Algorithm SHA256).Hash
-   ```
+![Preparação da sessão com o perfil Estudo e três sites selecionados](docs/images/preparar.png)
 
-   O comando acima serve para uma compilação própria. Para um binário recebido, compare com o SHA-256 fornecido separadamente pelo editor.
+## Antes de começar
 
-3. Abra **Ritmo Foco** pelo menu Iniciar. O executável é instalado em `Arquivos de Programas\Ritmo Foco`. Para remover a instalação, termine a sessão ativa, feche o aplicativo e execute `.\Instalar.ps1 -Desinstalar` como administrador.
+O bloqueio vale para **todas as contas do computador** e continua com a janela fechada. Para liberar os sites antes do prazo pelo aplicativo, você precisa digitar **549 caracteres à mão, sem colar**. A opção **Continuar focando** devolve você à sessão.
 
-O código compila sem dependências externas usando o compilador do .NET Framework 4.x do Windows. A compilação de desenvolvimento ainda depende de certificado do editor para uma distribuição comercial assinada.
+| Como você quer focar? | O que escolher |
+| --- | --- |
+| Uma sessão com hora para acabar | Defina a duração em minutos e clique em **Iniciar foco avulso**. |
+| Alternar foco e descanso | Clique em **Pomodoro**. O padrão é de quatro blocos de 25 minutos com pausas de 5. |
+| Decidir depois quando terminar | Marque **Sem limite de tempo**. O bloqueio permanece após reiniciar o PC e só termina pelo app com a frase completa. |
+| Apenas ouvir um som | Abra **Ouvir sons**. Feche a janela de áudio e controle a reprodução pela tela principal. |
 
-## Teste guiado
+## Instalação
 
-Abra **Teste de 1 minuto** na tela de preparação. A prévia lista os endereços de demonstração `example.org` e `www.example.org`. O teste usa o mesmo bloqueio das sessões normais. Na liberação, o app confere se as regras foram removidas e verifica o acesso aos dois endereços por HTTPS. Se a rede impedir a verificação, o app informa isso separadamente.
+1. Baixe **RitmoFoco-0.2.1-beta.1-Setup.exe** e **SHA256SUMS.txt** nos [arquivos do pré-lançamento](https://github.com/LucasPavani19/ritmo-foco/releases/tag/v0.2.1-beta.1).
+2. Esta beta ainda está **sem assinatura digital**. Confira a origem e compare o código SHA-256 do instalador com a linha correspondente no arquivo de verificação. Se houver divergência ou alerta de ameaça, interrompa a instalação.
+3. Feche o Ritmo Foco se estiver atualizando. Execute o instalador, confira a solicitação de administrador e leia a política de privacidade. Deixe **Iniciar Ritmo Foco** marcado para abrir o programa ao concluir.
+4. Escolha um perfil ou digite um domínio por linha, como `youtube.com`. Use **Testar bloqueio** para aplicar e remover temporariamente as regras de um domínio. O teste confere o arquivo local sem abrir o site.
 
-O cronômetro flutuante fica acima das outras janelas durante a sessão. Use o X para ocultá-lo ou o botão **Mostrar cronômetro** para trazê-lo de volta. Se fechar o Ritmo Foco durante o teste, o Agendador de Tarefas continua cuidando da liberação e o app confere o resultado quando for reaberto.
+<details>
+<summary>Como calcular o SHA-256 no PowerShell</summary>
 
-## Segurança
+Abra o PowerShell na pasta do download e execute o comando abaixo.
 
-- A interface comum delega alterações do sistema a um auxiliar elevado. O auxiliar exibe e confere a frase antes de liberar uma sessão ativa.
-- O auxiliar só funciona a partir da instalação com permissões protegidas. O instalador confere o SHA-256 antes de publicar o executável na pasta de instalação.
-- Uma tarefa de recuperação independente trata sessões vencidas na inicialização do Windows e a cada cinco minutos. O bloqueio altera o arquivo `hosts` e limpa o cache do resolvedor local. Conexões já abertas ou aplicativos que usam resolução de nomes própria podem escapar do bloqueio.
-- O Ritmo Foco ajuda a manter um compromisso pessoal. Administradores do Windows continuam com controle sobre o sistema.
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath .\RitmoFoco-0.2.1-beta.1-Setup.exe
+```
 
-## Testes
+O valor de **Hash** deve coincidir com o publicado. Essa conferência verifica a integridade do download. A assinatura digital do editor ainda está pendente.
 
-`TestSession.ps1` exercita o mecanismo de bloqueio em um arquivo temporário. `Check.cs` contém as verificações da interface, dos perfis e da decisão de liberação. Valide a instalação e a recuperação agendada em um Windows de teste antes de distribuir.
+</details>
+
+**Atualização da versão 2.1.8.** Execute o novo instalador por cima da versão instalada. Os perfis são mantidos. A versão do produto é `0.2.1-beta.1` e a versão interna do arquivo é `2.1.9.0`, mantendo a sequência das compilações anteriores.
+
+## Durante o foco
+
+Adicione outros sites pelo botão **Adicionar sites**. Os que já estão bloqueados permanecem até o fim da sessão. Você pode estender um foco com prazo em 5, 10 ou 15 minutos. O cronômetro flutuante pode ser ocultado.
+
+![Sessão retomada com prazo, domínios bloqueados e opções de extensão](docs/images/foco.png)
+
+<details>
+<summary>Como funciona a liberação antecipada</summary>
+
+Clique em **Encerrar foco antes do fim**. A janela abre sobre o aplicativo, com o campo de digitação selecionado. Ao completar a frase, confirme em **Encerrar sessão**. Se o prazo vencer enquanto você digita, a janela fecha e a liberação segue automaticamente.
+
+![Confirmação de encerramento com progresso da digitação](docs/images/frase.png)
+
+</details>
+
+## Pomodoro e sons
+
+Ao terminar um bloco, o som pausa e você decide se deseja descansar e continuar ouvindo. Durante a pausa os sites ficam liberados. Clique em **Iniciar próximo bloco** quando estiver pronto. Minimize o app para manter o ciclo. Fechar o aplicativo interrompe a sequência de blocos, mas preserva o bloqueio atual até o prazo.
+
+| Configurar um ciclo | Ouvir sem iniciar uma sessão |
+| --- | --- |
+| ![Pomodoro com foco, pausa, blocos, som e volume](docs/images/pomodoro.png) | ![Player de sons com chuva leve selecionada](docs/images/sons.png) |
+
+Chuva leve, ondas, pássaros, lareira e piano funcionam offline. Consulte as [fontes e licenças CC0 das gravações](Audio/LICENCAS.txt).
+
+## Por que o Windows pede permissão?
+
+| Momento | O que acontece |
+| --- | --- |
+| Instalação ou atualização | O assistente copia os arquivos para Arquivos de Programas, cria o atalho, registra o desinstalador e configura a recuperação. |
+| Primeiro bloqueio, teste ou liberação | O Windows pode pedir autorização para abrir o auxiliar administrativo. Ele usa o PowerShell para alterar o arquivo `hosts`, atualizar o cache DNS e agendar a liberação. O auxiliar termina quando você fecha o aplicativo. |
+| Recuperação | O Agendador de Tarefas executa a liberação no prazo. Outra tarefa, `RitmoFoco-Recuperacao`, roda como SYSTEM na inicialização e a cada cinco minutos para verificar sessões vencidas. |
+| Desinstalação | O assistente remove as regras de bloqueio, as tarefas e os arquivos do programa. |
+
+O aplicativo usa a resolução de nomes do Windows. Uma conexão aberta, conteúdo em cache ou um proxy com resolução própria pode continuar dando acesso. Adicione subdomínios específicos quando necessário. O Ritmo Foco inclui a variante com `www` e alguns endereços adicionais do YouTube.
+
+## Privacidade e remoção
+
+O aplicativo funciona sem cadastro ou telemetria. Perfis e preferências ficam em `%LOCALAPPDATA%\RitmoFoco`. Durante o bloqueio, outros usuários com acesso de leitura ao arquivo `hosts` podem ver os domínios. Consulte a [política de privacidade](Privacidade.txt), também disponível no instalador e em **Privacidade e sons**.
+
+Para apagar seus dados locais, encerre o foco e o ciclo e escolha **Privacidade e sons → Apagar meus dados**. Para remover o programa, feche a janela e abra **Configurações → Aplicativos → Aplicativos instalados → Ritmo Foco → Desinstalar**. A desinstalação libera os sites de todas as contas e mantém as preferências individuais para reinstalação.
+
+## Desenvolvimento e testes
+
+O projeto usa C# com Windows Forms e .NET Framework. Consulte o [guia de compilação e testes](docs/DESENVOLVIMENTO.md). Ao relatar um problema, informe a versão do Windows, o modo de foco e os passos para reproduzir. Oculte os domínios e dados pessoais das capturas.

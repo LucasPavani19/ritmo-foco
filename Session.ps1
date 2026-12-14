@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('start','trial','add','extend','expire','stop')][string]$operation,
+    [ValidateSet('start','probe','add','extend','expire','stop')][string]$operation,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$sessionId,
     [long]$until, [string]$siteCsv, [string]$hostCsv
 )
@@ -68,18 +68,21 @@ function Change-Session($path, $mode, $id, $ticks, $sites, $names, $register) {
             $now = [DateTime]::UtcNow
             if ($previous -le $now.Ticks) { return 14 }
             if ($ticks -notin @(5,10,15)) { return 10 }
+            if ($previous -eq [datetime]::MaxValue.Ticks) { return 17 }
             $newEnd = ([DateTime]::new($previous,[DateTimeKind]::Utc)).AddMinutes($ticks)
             if ($newEnd -gt $now.AddDays(1)) { return 17 }
             $deadline = $current.Groups[2]
             $next = $raw.Remove($deadline.Index,$deadline.Length).Insert($deadline.Index,[string]$newEnd.Ticks)
             & $register $previous $newEnd.Ticks
         } elseif ($mode -in @('stop','expire')) {
-            if (!$current.Success -or $current.Groups[1].Value -ne $id) { return 0 }
-            if ($mode -eq 'expire' -and [DateTime]::UtcNow.Ticks -lt [long]$current.Groups[2].Value) { return 14 }
+            # A lost header must not leave the scheduled session's exact mappings behind.
+            if ($id -cnotmatch '^[a-f0-9]{32}$') { return 10 }
+            if ($mode -eq 'expire' -and $current.Success -and $current.Groups[1].Value -eq $id -and [DateTime]::UtcNow.Ticks -lt [long]$current.Groups[2].Value) { return 14 }
             $owned = '(?m)^(?:# RitmoFoco-v1 ' + $id + ' [0-9]+ [a-z0-9.,-]+|(?:0\.0\.0\.0|::) [a-z0-9.-]+ # RitmoFoco-v1 ' + $id + ')\r?(?:\n|$)'
             $next = [regex]::Replace($raw, $owned, '')
+            if ([string]::Equals($next,$raw,[StringComparison]::Ordinal)) { return 0 }
         } else { return 10 }
-        if ($mode -in @('start','trial')) { & $register $ticks }
+        if ($mode -in @('start','trial') -and $ticks -ne [datetime]::MaxValue.Ticks) { & $register $ticks }
         $live = if ([IO.File]::Exists($path)) { $enc.GetString([IO.File]::ReadAllBytes($path)) } else { '' }
         if (![string]::Equals($live, $original, [StringComparison]::Ordinal)) { throw 'Hosts changed during update' }
         Write-Hosts $path ($prefix + $next) $enc
@@ -88,6 +91,31 @@ function Change-Session($path, $mode, $id, $ticks, $sites, $names, $register) {
             try { & (Join-Path ([Environment]::SystemDirectory) 'ipconfig.exe') /flushdns | Out-Null } catch { }
         }
         return 0
+    } finally { $guard.Dispose() }
+}
+# Uninstall can run after a crash. Only remove mappings created by this app,
+# including orphaned mappings whose deadline header is already gone.
+function Clear-FocusBlocks($path) {
+    $guard = Open-Lock ($path + '.ritmofoco.lock')
+    try {
+        if (![IO.File]::Exists($path)) { return }
+        $enc = [Text.Encoding]::GetEncoding(28591)
+        $bytes = [IO.File]::ReadAllBytes($path)
+        $raw = $enc.GetString($bytes)
+        if ($raw.Contains([char]0)) { throw 'Unsupported hosts encoding' }
+        $bom = $enc.GetString([byte[]](239,187,191))
+        $offset = if ($raw.StartsWith($bom,[StringComparison]::Ordinal)) { 3 } else { 0 }
+        $owned = '(?m)^(?:# RitmoFoco-v1 [a-f0-9]{32} [0-9]+ [a-z0-9.,-]+|(?:0\.0\.0\.0|::) [a-z0-9.-]+ # RitmoFoco-v1 [a-f0-9]{32})\r?(?:\n|$)'
+        $clean = $raw.Substring(0,$offset) + [regex]::Replace($raw.Substring($offset),$owned,'')
+        if ($clean -match '(?m)^(?:# |(?:0\.0\.0\.0|::) \S+ # )RitmoFoco-v1 ') { throw 'Unexpected Ritmo Foco entry' }
+        if ([string]::Equals($raw,$clean,[StringComparison]::Ordinal)) { return }
+        if (![string]::Equals($raw,$enc.GetString([IO.File]::ReadAllBytes($path)),[StringComparison]::Ordinal)) { throw 'Hosts changed during uninstall' }
+        Write-Hosts $path $clean $enc
+        if (![string]::Equals($clean,$enc.GetString([IO.File]::ReadAllBytes($path)),[StringComparison]::Ordinal)) { throw 'Hosts verification failed' }
+        if ($path -eq (Join-Path ([Environment]::SystemDirectory) 'drivers\etc\hosts')) {
+            & (Join-Path ([Environment]::SystemDirectory) 'ipconfig.exe') /flushdns | Out-Null
+            if ($LASTEXITCODE) { throw 'Falha ao limpar cache DNS.' }
+        }
     } finally { $guard.Dispose() }
 }
 function Task-Service {
@@ -134,6 +162,38 @@ function Extend-End($previous, $newTicks) {
     $trigger.StartBoundary = ([DateTime]::new($newTicks,[DateTimeKind]::Utc)).AddSeconds(1).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
     $null = $folder.RegisterTaskDefinition($task, $definition, 4, 'S-1-5-18', $null, 5)
 }
+function Test-FocusBlock($path, $id, $sites, $names, $register) {
+    $enc = [Text.Encoding]::GetEncoding(28591)
+    $tag = '# RitmoFoco-v1 ' + $id
+    $code = 10
+    $verified = $false
+    try {
+        # The scheduled deadline is a fallback if the test is interrupted.
+        $code = Change-Session $path trial $id 0 $sites $names $register
+        if ($code -eq 0) {
+            $lines = [IO.File]::ReadAllLines($path,$enc)
+            $verified = $true
+            foreach ($name in $names) {
+                if ($lines -cnotcontains "0.0.0.0 $name $tag" -or $lines -cnotcontains ":: $name $tag") {
+                    $verified = $false
+                    break
+                }
+            }
+        }
+    } catch { $code = 10 }
+    finally {
+        if ($code -eq 0 -or $code -eq 10) {
+            try {
+                # Stop accepts only the ID of this test, including after a partial failure.
+                $null = Change-Session $path stop $id 0 @() @() {}
+                if ([IO.File]::Exists($path) -and [IO.File]::ReadAllText($path,$enc).Contains($tag)) { $code = 18 }
+            } catch { $code = 18 }
+        }
+    }
+    if ($code -eq 0 -and !$verified) { return 19 }
+    return $code
+}
+
 function Invoke-Session {
     $path = Join-Path ([Environment]::SystemDirectory) 'drivers\etc\hosts'
     $task = 'RitmoFoco-' + $sessionId
@@ -141,6 +201,14 @@ function Invoke-Session {
         $domains = $siteCsv -split ','
         $hostsList = $hostCsv -split ','
         $register = if ($operation -eq 'extend') { ${function:Extend-End} } else { ${function:Register-End} }
+        if ($operation -eq 'probe') {
+            $code = Test-FocusBlock $path $sessionId $domains $hostsList $register
+            if ($code -ne 18) {
+                try { (Task-Service).GetFolder('\').DeleteTask($task, 0) } catch { }
+                [IO.File]::Delete($PSCommandPath)
+            }
+            return $code
+        }
         $code = Change-Session $path $operation $sessionId $until $domains $hostsList $register
         if ($code -eq 14 -and $operation -eq 'expire') { return 0 }
         if ($code -eq 0 -and $operation -in @('stop','expire')) {

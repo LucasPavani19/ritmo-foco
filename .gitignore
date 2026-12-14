@@ -3,4 +3,8 @@
 *.zip
 /bin/
 /obj/
+/dist/
 /Pacote de instalação/
+
+hosts-test-*
+*.log

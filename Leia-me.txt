@@ -1,14 +1,18 @@
 Ritmo Foco para Windows x64
 
-Instale pelo Windows PowerShell de 64 bits como administrador. Use o comando do README ou do arquivo Instalação.txt que acompanha o pacote compilado. Abra Ritmo Foco pelo menu Iniciar. A autorização vale enquanto o aplicativo estiver aberto. Informe um domínio por linha, escolha o número de minutos e clique em Iniciar sessão. Você pode iniciar e encerrar várias sessões durante essa abertura. Ao fechar o aplicativo, o auxiliar administrativo termina. Na próxima abertura, o Windows poderá pedir a autorização novamente.
+Abra RitmoFoco-<versão>-Setup.exe, autorize a instalação e siga o assistente. Depois, abra Ritmo Foco pelo menu Iniciar. Se preferir remover o aplicativo, use Configurações do Windows, em Aplicativos instalados.
+
+Abra Privacidade e sons para consultar as permissões e os créditos CC0 ou apagar seus dados locais. A desinstalação encerra o bloqueio de todas as contas e preserva as preferências. Feche o aplicativo antes de remover.
+
+O pedido de administrador aparece ao alterar o bloqueio pela primeira vez. A autorização de uso vale enquanto o aplicativo estiver aberto. Informe um domínio por linha, escolha o número de minutos e clique em Iniciar sessão. Você pode iniciar e encerrar várias sessões durante essa abertura. Ao fechar o aplicativo, o auxiliar administrativo termina. Na próxima abertura, o Windows poderá pedir a autorização novamente.
 
 Durante o foco, a lista “Sites bloqueados até o fim da sessão” mostra os domínios já protegidos. Clique em Adicionar sites, digite um novo domínio por linha e confirme em Bloquear sites. O horário final continua o mesmo. Para retirar um site, aguarde a sessão terminar ou encerre a sessão antecipadamente.
 
-A tela mostra quanto tempo falta. Use +5 min, +10 min ou +15 min para somar tempo ao prazo atual. Você pode repetir até o limite de 24 horas restantes. Os atalhos em Sugestões preenchem a lista com domínios de sites comuns.
+A tela mostra quanto tempo falta. Use +5 min, +10 min ou +15 min para somar tempo ao prazo atual. Você pode repetir até o limite de 24 horas restantes.
 
 Antes de iniciar, selecione Trabalho, Estudo ou outro perfil para preencher os sites e a duração. Estudo deixa o YouTube disponível para aulas. Em Gerenciar perfis você pode criar, editar, renomear e excluir perfis. Sessão avulsa guarda seu rascunho enquanto a janela estiver aberta. Alterações feitas na tela principal ou durante um bloqueio valem para a sessão. Para mudar um perfil salvo, use Gerenciar perfis.
 
-Para encerrar antes, clique em Liberar antes do fim e digite o texto destacado. A próxima letra fica marcada. Uma letra incorreta não avança, e Backspace volta um caractere. Ao completar o texto, clique em Encerrar sessão.
+Para encerrar antes, clique em Encerrar foco antes do fim e digite o texto destacado. A próxima letra fica marcada. Uma letra incorreta não avança, e Backspace volta um caractere. Ao completar o texto, clique em Encerrar sessão.
 
 O aplicativo acrescenta entradas IPv4 e IPv6 ao arquivo hosts do Windows. Inclui a versão com www e alguns endereços adicionais do YouTube, como youtu.be, m.youtube.com e music.youtube.com. Para outros subdomínios, informe o endereço específico em outra linha. O bloqueio se aplica a novas conexões que consultam a resolução de nomes do Windows. Uma conexão já aberta ou um vídeo carregado pode continuar. Aplicativos que resolvem nomes fora do computador, como alguns proxies, podem ignorar essas entradas.
 

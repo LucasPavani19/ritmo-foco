@@ -1,0 +1,23 @@
+﻿Ritmo Foco · Privacidade e permissões
+0.2.1-beta.1 · 14 de dezembro de 2026
+
+Antes de instalar
+O bloqueio afeta todas as contas deste computador. Instale apenas se tiver autorização para alterar a configuração de rede do PC. A versão beta ainda está sem assinatura digital.
+
+Por que o Windows pede permissão?
+O instalador usa permissões de administrador para copiar o programa para Arquivos de Programas, criar um atalho no menu Iniciar, registrar o desinstalador e configurar uma tarefa de recuperação. A desinstalação também exige autorização.
+
+A janela principal abre como usuário comum. A primeira ação de bloqueio, teste ou liberação pode abrir um auxiliar com elevação pelo UAC. O auxiliar permanece disponível até fechar o aplicativo. O uso dos sons e a edição de perfis funcionam sem elevação.
+
+Como o bloqueio funciona
+O auxiliar usa o Windows PowerShell para gravar regras identificadas no arquivo hosts e atualizar o cache DNS. Durante a sessão, os domínios e o prazo ficam visíveis nesse arquivo para quem puder lê-lo. Os scripts de sessão ficam na pasta protegida do hosts. O Windows pode registrar comandos e domínios nos logs locais, conforme a política do computador.
+
+Para sessões com prazo, o Agendador de Tarefas executa a liberação como SYSTEM. A tarefa RitmoFoco-Recuperacao verifica prazos vencidos ao iniciar o Windows e a cada cinco minutos. O modo sem prazo continua após fechar ou reiniciar. A liberação antecipada pelo app exige digitar a frase inteira. Desinstalar remove as regras e tarefas do aplicativo para todas as contas.
+
+Quais dados ficam no computador?
+Perfis, última lista de sites e preferências de áudio ficam em %LOCALAPPDATA%\RitmoFoco. A digitação é conferida localmente. O aplicativo não grava a frase digitada em arquivo. Os sons estão incluídos no executável e funcionam sem microfone. Uma cópia do áudio em %TEMP% pode permanecer após falha.
+
+O aplicativo não solicita conta, não envia telemetria e não coleta histórico de navegação. Testar bloqueio aplica e remove regras locais sem abrir o site escolhido. Relatos enviados voluntariamente pelo GitHub seguem a política de privacidade do GitHub. Evite publicar listas de sites e dados pessoais em relatos de erro.
+
+Como apagar os dados
+Com o foco e o ciclo encerrados, abra Privacidade e sons > Apagar meus dados. A desinstalação mantém os perfis locais para reinstalação. Após remover o programa, você também pode excluir a pasta de preferências da sua conta. Cada usuário gerencia seus próprios arquivos.
