@@ -66,24 +66,35 @@ namespace RitmoFoco {
         readonly NumericUpDown pause = new NumericUpDown { Minimum = 1, Maximum = 60, Value = 5, AccessibleName = "Duração da pausa em minutos" };
         readonly NumericUpDown blocks = new NumericUpDown { Minimum = 1, Maximum = 12, Value = 4, AccessibleName = "Quantidade de blocos de foco" };
         readonly string[] sites;
-        readonly ComboBox track = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 230, AccessibleName = "Som de foco" };
-        readonly TrackBar volume = new TrackBar { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, Width = 220, Height = 30, AutoSize = false, AccessibleName = "Volume" };
+        readonly SoundSettings sound;
+        readonly Label soundSummary = new Label { Width = 185, Height = 28, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, ForeColor = UI.Muted, Margin = new Padding(10, 2, 0, 0), AccessibleName = "Resumo do mix de som" };
+        readonly Button mixButton = UI.Button("Mixar sons…");
         public PomodoroCycle Plan { get { return new PomodoroCycle((int)focus.Value,(int)pause.Value,(int)blocks.Value,sites) {
-            Sound = new SoundSettings { Track = track.SelectedIndex, Volume = volume.Value }
+            Sound = sound.Clone()
         }; } }
 
         public PomodoroDialog(string[] domains,string preferences = null) {
             sites = domains;
-            UI.Window(this,"Configurar Pomodoro",new Size(525,445),new Size(510,460));
+            sound = SoundSettings.Load(preferences);
+            UI.Window(this,"Configurar Pomodoro",new Size(535,425),new Size(520,420));
             var grid = UI.Grid(); Controls.Add(grid);
             UI.Add(grid,UI.Title("Configurar Pomodoro"),48);
             AddSetting(grid,"Minutos de foco",focus);
             AddSetting(grid,"Minutos de pausa",pause);
             AddSetting(grid,"Blocos de foco",blocks);
-            var sound = SoundSettings.Load(preferences);
-            track.Items.AddRange(FocusAudio.Labels);
-            track.SelectedIndex = sound.Track; volume.Value = sound.Volume;
-            AddSetting(grid,"Som de foco",track); AddSetting(grid,"Volume",volume);
+            var mixControls = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty };
+            soundSummary.Text = sound.Summary(true);
+            mixButton.Margin = Padding.Empty;
+            mixButton.Click += delegate {
+                SoundSettings updated;
+                if (AmbientSounds.EditMix(this, sound, out updated)) {
+                    sound.CopyFrom(updated);
+                    soundSummary.Text = sound.Summary(true);
+                }
+            };
+            mixControls.Controls.Add(mixButton);
+            mixControls.Controls.Add(soundSummary);
+            AddSetting(grid,"Som de foco",mixControls);
             UI.Add(grid,UI.Label("Os sites ficam bloqueados durante o foco. Ao fim de cada bloco, você decide se quer descansar e continuar ouvindo.",10),0);
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
             var start = UI.Button("Iniciar Pomodoro",true); start.DialogResult = DialogResult.OK;
@@ -94,7 +105,7 @@ namespace RitmoFoco {
 
         static void AddSetting(TableLayoutPanel grid,string name,Control input) {
             var row = new FlowLayoutPanel { Dock = DockStyle.Fill };
-            row.Controls.Add(new Label { Text = name, Width = 145, Height = 26, TextAlign = ContentAlignment.MiddleLeft });
+            row.Controls.Add(new Label { Text = name, Width = 135, Height = 28, TextAlign = ContentAlignment.MiddleLeft });
             row.Controls.Add(input);
             UI.AddActionRow(grid,row);
         }

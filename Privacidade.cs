@@ -12,7 +12,7 @@ namespace RitmoFoco {
             if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("Pasta redirecionada. Confira seus dados no Explorador.");
             foreach (string file in Directory.GetFiles(folder)) {
-                if (Regex.IsMatch(Path.GetFileName(file), @"\A(?:profiles\.xml|sites\.txt|teste-guiado\.txt|som-(?:avulsa|[0-9a-f]{32})\.txt)\z"))
+                if (Regex.IsMatch(Path.GetFileName(file), @"\A(?:profiles\.xml(?:\.lock)?|stats\.xml(?:\.lock)?|sites\.txt|teste-guiado\.txt|som-(?:avulsa|[0-9a-f]{32})\.txt)\z"))
                     File.Delete(file);
             }
         }

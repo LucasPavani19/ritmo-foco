@@ -1,11 +1,11 @@
 ## Ritmo Foco para Windows x64
 
-Escolha entre foco avulso, Pomodoro ou uma sessão sem prazo. Esta prévia traz perfis locais, cronômetro flutuante, cinco sons offline e uma janela de liberação antecipada com foco no campo de digitação.
+Escolha entre foco avulso, Pomodoro ou uma sessão sem prazo. Esta prévia traz perfis com pacotes de sites e som vinculado, estatísticas locais de foco, minimização para a bandeja do sistema, cronômetro flutuante, mixer de cinco sons offline com combinações prontas, volume geral, aviso sonoro de conclusão e troca ao vivo durante a sessão, além da janela de liberação antecipada com foco no campo de digitação.
 
-**Para instalar**, baixe `RitmoFoco-0.2.1-beta.1-Setup.exe`, confira o SHA-256 e feche o Ritmo Foco caso esteja aberto. O instalador ainda está sem assinatura digital. A versão interna do arquivo é 2.1.9.0 para manter a sequência de atualizações da 2.1.8.
+**Para instalar**, baixe `RitmoFoco-0.2.1-beta.2-Setup.exe`, confira o SHA-256 e feche o Ritmo Foco caso esteja aberto. O instalador ainda está sem assinatura digital. A versão interna do arquivo é 2.1.10.0 para manter a sequência de atualizações da 2.1.8.
 
 **Antes de bloquear**, lembre que a regra vale para todas as contas do PC. O auxiliar administrativo altera o arquivo hosts e agenda a liberação. Para encerrar pelo app antes do prazo, digite os 549 caracteres da frase. O modo sem prazo continua após reiniciar.
 
-[Capturas de tela e instalação](https://github.com/LucasPavani19/ritmo-foco/blob/v0.2.1-beta.1/README.md) · [Privacidade e permissões](https://github.com/LucasPavani19/ritmo-foco/blob/v0.2.1-beta.1/Privacidade.txt)
+[Capturas de tela e instalação](https://github.com/LucasPavani19/ritmo-foco/blob/v0.2.1-beta.2/README.md) · [Privacidade e permissões](https://github.com/LucasPavani19/ritmo-foco/blob/v0.2.1-beta.2/Privacidade.txt)
 
 Esta versão está em testes. A validação em instalação limpa, a recuperação após falha real da tarefa agendada e a desinstalação durante uma sessão ativa continuam pendentes.

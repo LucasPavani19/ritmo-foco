@@ -15,8 +15,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Ritmo Foco")]
 [assembly: AssemblyProduct("Ritmo Foco")]
-[assembly: AssemblyVersion("2.1.9.0")]
-[assembly: AssemblyInformationalVersion("0.2.1-beta.1")]
+[assembly: AssemblyVersion("2.1.10.0")]
+[assembly: AssemblyInformationalVersion("0.2.1-beta.2")]
 
 namespace RitmoFoco {
     internal enum SiteAction { Start, TestBlock, Add, Extend, Stop }
@@ -449,6 +449,7 @@ namespace RitmoFoco {
         readonly FlowLayoutPanel profileRow = new FlowLayoutPanel { Dock = DockStyle.Fill };
         readonly ComboBox profilePicker = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180, AccessibleName = "Perfil de foco" };
         readonly ProfileStore profiles;
+        readonly FocusStatsStore stats;
         string manualSites;
         decimal manualMinutes = 45;
         string sessionDraft;
@@ -462,9 +463,24 @@ namespace RitmoFoco {
         bool floatingHidden;
         PomodoroCycle pomodoro;
         readonly FocusAudio audio = new FocusAudio();
-        readonly TrackBar soundVolume = new TrackBar { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Width = 140, Height = 30, AccessibleName = "Volume do Pomodoro" };
+        readonly TrackBar soundVolume = new TrackBar { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Width = 140, Height = 30, AccessibleName = "Volume geral" };
         readonly Label soundLabel = new Label { Text = "Volume", AutoSize = true, Margin = new Padding(12,9,0,0) };
+        readonly FlowLayoutPanel ambientRow = new FlowLayoutPanel { Dock = DockStyle.Fill };
         string soundPath;
+        bool syncingAudio;
+        string trackedSessionId;
+        DateTime trackedStartUtc;
+        int trackedPlannedMinutes;
+        string trackedProfileName = "Sessão avulsa";
+        bool earlyStopped;
+        readonly NotifyIcon trayIcon;
+        readonly ContextMenuStrip trayMenu = new ContextMenuStrip();
+        readonly ToolStripMenuItem trayStatus = new ToolStripMenuItem("Ritmo Foco") { Enabled = false };
+        readonly ToolStripMenuItem traySoundToggle = new ToolStripMenuItem("Pausar som");
+        readonly ToolStripMenuItem trayClockToggle = new ToolStripMenuItem("Ocultar cronômetro");
+        bool inTray;
+        bool restoring;
+        internal bool InTray { get { return inTray; } }
         bool deciding;
         int completedPomodoro;
         Session active;
@@ -472,11 +488,12 @@ namespace RitmoFoco {
         readonly Func<Session,SiteAction,int> apply;
         readonly Func<Session> readSession;
         static readonly string prefs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RitmoFoco","sites.txt");
-        public Dashboard(Func<Session,SiteAction,int> apply, Func<Session> readSession = null, ProfileStore profiles = null) {
+        public Dashboard(Func<Session,SiteAction,int> apply, Func<Session> readSession = null, ProfileStore profiles = null, FocusStatsStore stats = null) {
             this.apply = apply;
             this.readSession = readSession ?? Session.Read;
             persistPreferences = readSession == null;
             this.profiles = profiles ?? new ProfileStore(Path.Combine(Path.GetDirectoryName(prefs),"profiles.xml"));
+            this.stats = stats ?? new FocusStatsStore(persistPreferences ? Path.Combine(Path.GetDirectoryName(prefs),"stats.xml") : null);
             UI.Window(this,"Ritmo Foco · " + Application.ProductVersion,new Size(685,625),new Size(555,570));
             StartPosition = FormStartPosition.CenterScreen; ShowInTaskbar = true;
             var grid = UI.Grid(); Controls.Add(grid);
@@ -486,14 +503,21 @@ namespace RitmoFoco {
             var brand = UI.Label("Ritmo Foco",13); brand.Font = new Font("Segoe UI Semibold",13);
             header.ColumnCount = 3;
             header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            var headerActions = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Anchor = AnchorStyles.Right, Margin = Padding.Empty };
+            var statsButton = UI.Button("Estatísticas");
+            statsButton.Click += delegate {
+                if (busy || deciding) return;
+                using (var dialog = new StatsDialog(this.stats)) dialog.ShowDialog(this);
+            };
             var privacy = UI.Button("Privacidade e sons");
-            privacy.Anchor = AnchorStyles.Right;
             privacy.Click += delegate {
                 if (busy || deciding) return;
                 using (var dialog = new Privacidade(Path.GetDirectoryName(prefs), active == null && pomodoro == null))
                     if (dialog.ShowDialog(this) == DialogResult.OK) Close();
             };
-            header.Controls.Add(privacy,2,0);
+            headerActions.Controls.Add(statsButton);
+            headerActions.Controls.Add(privacy);
+            header.Controls.Add(headerActions,2,0);
             header.Controls.Add(mark,0,0); header.Controls.Add(brand,1,0); UI.Add(grid,header,52);
             hero.BackColor = UI.Hero;
             hero.SizeChanged += delegate {
@@ -541,46 +565,68 @@ namespace RitmoFoco {
             soundLabel.Anchor = soundVolume.Anchor = AnchorStyles.None;
             duration.Controls.Add(soundLabel); duration.Controls.Add(soundVolume);
             soundVolume.Scroll += delegate {
-                if (pomodoro == null) return;
-                pomodoro.Sound.Volume = soundVolume.Value;
-                audio.SetVolume(soundVolume.Value);
-                pomodoro.Sound.Save(soundPath);
+                if (syncingAudio) return;
+                audio.SetMasterVolume(soundVolume.Value);
+                PersistCurrentMix();
             };
             audio.Failed += delegate { status.Text = "O áudio não pôde ser reproduzido. O cronômetro continua ativo."; };
             UI.AddActionRow(grid,duration);
             var options = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(0,3,0,0) };
-            var soundButton = UI.Button("Ouvir sons…");
+            var soundButton = UI.Button("Mixer de sons…");
             options.Controls.Add(pomodoroButton);
             options.Controls.Add(soundButton);
             UI.AddActionRow(grid,options);
-            var ambientRow = new FlowLayoutPanel { Dock = DockStyle.Fill };
             ambientRow.Controls.Add(ambientToggle);
             UI.AddActionRow(grid,ambientRow);
             ambientToggle.Click += delegate {
-                if (soundsWindow != null && !soundsWindow.IsDisposed) soundsWindow.TogglePlayback();
+                if (!audio.Active || !audio.HasSound) return;
+                if (audio.Playing) audio.Pause();
+                else audio.Play();
             };
-            Action showAmbientStatus = delegate {
-                if (IsDisposed || Disposing) return;
-                string name = soundsWindow == null || soundsWindow.IsDisposed ? null : soundsWindow.CurrentSound;
-                if (name != null) ambientToggle.Text = name + (soundsWindow.Playing ? " · Pausar" : " · Retomar");
-                UI.SetActionRowVisible(ambientRow,name != null);
-            };
-            showAmbientStatus();
+            audio.StateChanged += delegate { UpdateAudioControls(); };
+            UpdateAudioControls();
             openEnded.CheckedChanged += delegate { Sync(); };
-            soundButton.Click += delegate {
-                if (pomodoro != null) {
-                    MessageBox.Show(this,"O áudio deste ciclo é controlado pelo Pomodoro.",Text);
-                    return;
-                }
-                if (soundsWindow == null || soundsWindow.IsDisposed) {
-                    soundsWindow = new AmbientSounds();
-                    soundsWindow.PlaybackChanged += showAmbientStatus;
-                    soundsWindow.Disposed += delegate { showAmbientStatus(); };
-                    soundsWindow.Show(this);
-                } else {
-                    if (!soundsWindow.Visible) soundsWindow.Show();
-                    soundsWindow.Activate();
-                }
+            soundButton.Click += delegate { OpenMixer(); };
+            var trayOpen = new ToolStripMenuItem("Abrir Ritmo Foco");
+            trayOpen.Click += delegate { RestoreFromTray(); };
+            traySoundToggle.Click += delegate {
+                if (!audio.Active || !audio.HasSound) return;
+                if (audio.Playing) audio.Pause();
+                else audio.Play();
+            };
+            var trayMixer = new ToolStripMenuItem("Mixer de sons…");
+            trayMixer.Click += delegate { OpenMixer(); };
+            trayClockToggle.Click += delegate {
+                floatingHidden = !floatingHidden;
+                UpdateFloatingClock();
+                UpdateTrayState();
+            };
+            var trayExit = new ToolStripMenuItem("Sair");
+            trayExit.Click += delegate { RestoreFromTray(); Close(); };
+            trayMenu.Items.AddRange(new ToolStripItem[] {
+                trayStatus,
+                new ToolStripSeparator(),
+                trayOpen,
+                traySoundToggle,
+                trayMixer,
+                trayClockToggle,
+                new ToolStripSeparator(),
+                trayExit
+            });
+            trayIcon = new NotifyIcon {
+                Icon = UI.AppIcon,
+                Text = "Ritmo Foco",
+                ContextMenuStrip = trayMenu,
+                Visible = persistPreferences
+            };
+            trayIcon.DoubleClick += delegate { RestoreFromTray(); };
+            trayIcon.MouseClick += delegate(object sender, MouseEventArgs e) {
+                if (e.Button == MouseButtons.Left) RestoreFromTray();
+            };
+            Resize += delegate {
+                if (IsDisposed || Disposing || restoring) return;
+                if (WindowState == FormWindowState.Minimized && Visible) MinimizeToTray();
+                else if (inTray && WindowState != FormWindowState.Minimized) RestoreFromTray();
             };
             extensions.Controls.Add(new Label { Text = "Estender foco",AutoSize = true, Margin = new Padding(0,10,8,0) });
             foreach (int extra in new[] {5,10,15}) {
@@ -601,10 +647,13 @@ namespace RitmoFoco {
                 if (busy || active != null) return;
                 try {
                     var selected = profilePicker.SelectedItem as FocusProfile;
+                    bool wasPlaying = audio.Playing;
+                    if (wasPlaying) audio.Pause();
                     using (var editor = new ProfilesDialog(this.profiles, selected == null ? Guid.Empty : selected.Id, sites.Text, (int)minutes.Value)) {
                         editor.ShowDialog(this);
                         if (editor.ProfilesChanged) ReloadProfiles(editor.SelectedId);
                     }
+                    if (wasPlaying && !audio.Playing && audio.HasSound) audio.Play();
                 } catch (Exception ex) { MessageBox.Show(this,ex.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Warning); }
             };
             action.Click += delegate {
@@ -615,16 +664,18 @@ namespace RitmoFoco {
             pomodoroButton.Click += delegate {
                 if (busy || active != null || pomodoro != null) return;
                 try {
-                    var selected = profilePicker.SelectedItem as FocusProfile;
-                    soundPath = !persistPreferences ? null : Path.Combine(Path.GetDirectoryName(prefs),
-                        "som-" + (selected == null ? "avulsa" : selected.Id.ToString("N")) + ".txt");
-                    using (var setup = new PomodoroDialog(Session.DomainLines(sites.Text),soundPath))
+                    soundPath = CurrentSoundPath();
+                    bool wasPlaying = audio.Playing;
+                    if (wasPlaying) audio.Pause();
+                    using (var setup = new PomodoroDialog(Session.DomainLines(sites.Text),soundPath)) {
                         if (setup.ShowDialog(this) == DialogResult.OK) Execute(SiteAction.Start,plan: setup.Plan);
+                        else if (wasPlaying) audio.Play();
+                    }
                 } catch (FormatException e) { MessageBox.Show(this,e.Message,Text); }
             };
             trialButton.Click += delegate {
                 if (busy || active != null) return;
-                if (pomodoro != null) { audio.Dispose(); pomodoro = null; sites.Text = sessionDraft; Sync(); return; }
+                if (pomodoro != null) { audio.Stop(); pomodoro = null; sites.Text = sessionDraft; Sync(); return; }
                 try {
                     using (var preview = new TrialPreview(Session.DomainLines(sites.Text)))
                         if (preview.ShowDialog(this) == DialogResult.OK)
@@ -652,7 +703,7 @@ namespace RitmoFoco {
                 args.Cancel = answer != DialogResult.No;
                 if (answer == DialogResult.Yes) WindowState = FormWindowState.Minimized;
             };
-            Disposed += delegate { timer.Dispose(); audio.Dispose(); if (soundsWindow != null) soundsWindow.Dispose(); if (floatingClock != null) floatingClock.Dispose(); };
+            Disposed += delegate { timer.Dispose(); audio.Dispose(); trayIcon.Visible = false; trayIcon.Dispose(); trayMenu.Dispose(); if (soundsWindow != null) soundsWindow.Dispose(); if (floatingClock != null) floatingClock.Dispose(); };
             Sync();
         }
         void ReloadProfiles(Guid id) {
@@ -666,10 +717,97 @@ namespace RitmoFoco {
             profilesReady = true;
             if (active == null) ApplyProfile();
         }
+        string CurrentSoundPath() {
+            if (!persistPreferences) return null;
+            var selected = profilePicker.SelectedItem as FocusProfile;
+            return Path.Combine(Path.GetDirectoryName(prefs),
+                "som-" + (selected == null ? "avulsa" : selected.Id.ToString("N")) + ".txt");
+        }
+        void PersistCurrentMix() {
+            if (pomodoro != null) {
+                pomodoro.Sound.CopyFrom(audio.CurrentMix);
+                pomodoro.Sound.Save(soundPath);
+            } else {
+                audio.CurrentMix.Save(CurrentSoundPath());
+            }
+        }
+        void OpenMixer() {
+            if (soundsWindow == null || soundsWindow.IsDisposed) {
+                if (!audio.Active && !audio.HasSound && pomodoro == null) {
+                    audio.ApplyMix(SoundSettings.Load(CurrentSoundPath()),false);
+                }
+                soundsWindow = new AmbientSounds(audio,PersistCurrentMix);
+                soundsWindow.Show(this);
+            } else {
+                if (!soundsWindow.Visible) soundsWindow.Show();
+                soundsWindow.Activate();
+            }
+        }
+        internal void MinimizeToTray() {
+            if (IsDisposed || Disposing) return;
+            inTray = true;
+            Hide();
+            UpdateFloatingClock();
+            UpdateTrayState();
+        }
+        internal void RestoreFromTray() {
+            if (IsDisposed || Disposing || restoring) return;
+            restoring = true;
+            try {
+                inTray = false;
+                if (!Visible) Show();
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                BringToFront();
+                Activate();
+            } finally {
+                restoring = false;
+            }
+            UpdateFloatingClock();
+            UpdateTrayState();
+        }
+        void UpdateTrayState() {
+            if (trayIcon == null || IsDisposed || Disposing) return;
+            string summary;
+            if (active != null) {
+                summary = active.OpenEnded ? "Foco sem prazo"
+                    : (pomodoro != null ? "Pomodoro · foco " : "Foco · ") + countdown.Text;
+            } else if (pomodoro != null) {
+                summary = pomodoro.Phase == PomodoroPhase.Break ? "Pomodoro · pausa " + countdown.Text : "Pomodoro · pausa concluída";
+            } else {
+                summary = "Ritmo Foco · Pronto";
+            }
+            trayStatus.Text = summary;
+            trayIcon.Text = summary.Length <= 63 ? summary : summary.Substring(0,63);
+            traySoundToggle.Visible = audio.Active && audio.HasSound;
+            traySoundToggle.Text = audio.Playing ? "Pausar som" : "Retomar som";
+            trayClockToggle.Visible = active != null || pomodoro != null || completedPomodoro > 0;
+            trayClockToggle.Text = floatingHidden ? "Mostrar cronômetro" : "Ocultar cronômetro";
+        }
+        void PlayChimeIfEnabled() {
+            if (persistPreferences && audio.CurrentMix.ChimeEnabled) FocusChime.Play();
+        }
+        void UpdateAudioControls() {
+            if (IsDisposed || Disposing) return;
+            bool showAmbient = audio.Active && audio.HasSound;
+            if (showAmbient) ambientToggle.Text = audio.CurrentMix.Summary() + (audio.Playing ? " · Pausar" : " · Retomar");
+            UI.SetActionRowVisible(ambientRow,showAmbient);
+            syncingAudio = true;
+            try {
+                soundVolume.Value = audio.CurrentMix.MasterVolume;
+            } finally {
+                syncingAudio = false;
+            }
+            bool resting = active == null && pomodoro != null && pomodoro.Phase == PomodoroPhase.Break;
+            soundLabel.Visible = soundVolume.Visible = showAmbient && (active != null || resting);
+            UpdateTrayState();
+        }
         void ApplyProfile() {
             var selected = profilePicker.SelectedItem as FocusProfile;
             sites.Text = selected == null ? manualSites : string.Join(Environment.NewLine,selected.Sites);
             minutes.Value = selected == null ? manualMinutes : selected.Minutes;
+            if (!audio.Active && !audio.Playing && pomodoro == null && persistPreferences) {
+                audio.ApplyMix(SoundSettings.Load(CurrentSoundPath()),false);
+            }
         }
         bool RefreshClock() {
             bool rest = active == null && pomodoro != null && pomodoro.Phase == PomodoroPhase.Break;
@@ -679,7 +817,10 @@ namespace RitmoFoco {
             if (seconds <= 0 && audio.Playing) audio.Pause();
             var remaining = TimeSpan.FromSeconds(Math.Max(0,Math.Ceiling(seconds)));
             string value = ((int)remaining.TotalHours).ToString("00") + remaining.ToString(@"\:mm\:ss");
-            if (countdown.Text != value) countdown.Text = value;
+            if (countdown.Text != value) {
+                countdown.Text = value;
+                UpdateTrayState();
+            }
             if (floatingClock != null && floatingClock.Visible)
                 floatingClock.UpdateDisplay(value,rest ? "Pausa · sites liberados" : seconds <= 0 ? "Aguardando liberação" :
                     pomodoro != null ? "Pomodoro · foco" : "Tempo de foco restante");
@@ -689,7 +830,7 @@ namespace RitmoFoco {
             bool showControl = active != null || pomodoro != null || completedPomodoro > 0;
             floatingToggle.Visible = showControl;
             floatingToggle.Text = floatingHidden ? "Mostrar cronômetro" : "Ocultar cronômetro";
-            if (!showControl || floatingHidden || !Visible) {
+            if (!showControl || floatingHidden || (!Visible && !inTray)) {
                 if (floatingClock != null) floatingClock.Hide();
                 return;
             }
@@ -719,23 +860,23 @@ namespace RitmoFoco {
             audio.Pause();
             try {
                 if (floatingClock != null) floatingClock.Hide();
-                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-                Activate();
+                RestoreFromTray();
                 string message = "Você focou por " + PomodoroCycle.Duration(pomodoro.BlockMinutes) +
                     ". Você tem direito a " + PomodoroCycle.Duration(pomodoro.BreakMinutes) + " de descanso.\r\n\r\nDeseja descansar agora?";
                 bool rest = MessageBox.Show(this,message,"Ritmo Foco · bloco concluído",MessageBoxButtons.YesNo,
                     MessageBoxIcon.Information) == DialogResult.Yes;
-                bool keep = rest && pomodoro.Sound.Track != 0 && MessageBox.Show(this,"Deseja parar o som durante o descanso?",
+                bool keep = rest && audio.Active && audio.HasSound && MessageBox.Show(this,"Deseja parar o som durante o descanso?",
                     "Ritmo Foco · som da pausa",MessageBoxButtons.YesNo,MessageBoxIcon.Question) == DialogResult.No;
                 pomodoro.Decide(rest,DateTime.UtcNow);
-                if (keep) audio.Play(pomodoro.Sound.Track,pomodoro.Sound.Volume);
+                if (keep) audio.Play();
             } finally { deciding = false; }
         }
         void Sync() {
             if (deciding) return;
             timer.Stop();
             try {
-                bool wasActive = active != null;
+                var previousActive = active;
+                bool wasActive = previousActive != null;
                 var session = readSession();
                 retryRead = false;
                 if (!initialSessionRead) {
@@ -748,15 +889,32 @@ namespace RitmoFoco {
                 }
                 active = session; bool on = active != null;
                 if (pomodoro != null) {
+                    var phaseBefore = pomodoro.Phase;
                     pomodoro.Observe(session,DateTime.UtcNow);
-                    if (pomodoro.Phase == PomodoroPhase.Decision) OfferBreak();
-                    if (pomodoro.Phase != PomodoroPhase.Focus && pomodoro.Phase != PomodoroPhase.Break) audio.Dispose();
+                    if (pomodoro.Phase == PomodoroPhase.Decision) {
+                        stats.Record(DateTime.UtcNow,pomodoro.BlockMinutes,true,trackedProfileName);
+                        PlayChimeIfEnabled();
+                        OfferBreak();
+                    } else if (phaseBefore == PomodoroPhase.Break && (pomodoro.Phase == PomodoroPhase.Ready || pomodoro.Phase == PomodoroPhase.Complete)) {
+                        PlayChimeIfEnabled();
+                    }
+                    if (pomodoro.Phase == PomodoroPhase.Ready) audio.Pause();
+                    else if (pomodoro.Phase != PomodoroPhase.Focus && pomodoro.Phase != PomodoroPhase.Break) audio.Stop();
                     if (pomodoro.Phase == PomodoroPhase.Complete) { completedPomodoro = pomodoro.Completed; pomodoro = null; }
                     else if (pomodoro.Phase == PomodoroPhase.Interrupted) pomodoro = null;
+                } else if (previousActive != null && session == null) {
+                    if (!earlyStopped && !previousActive.OpenEnded && DateTime.UtcNow >= previousActive.End.AddSeconds(-5)) {
+                        if (previousActive.Id == trackedSessionId && trackedPlannedMinutes > 0) {
+                            stats.Record(DateTime.UtcNow,trackedPlannedMinutes,false,trackedProfileName);
+                        }
+                        PlayChimeIfEnabled();
+                    }
+                    earlyStopped = false;
+                    trackedSessionId = null;
                 }
                 bool between = !on && pomodoro != null;
                 bool resting = between && pomodoro.Phase == PomodoroPhase.Break;
-                soundLabel.Visible = soundVolume.Visible = pomodoro != null && pomodoro.Sound.Track != 0 && (on || (resting && audio.Playing));
+                UpdateAudioControls();
                 if (!on && wasActive) { sites.Text = sessionDraft; minutes.Value = draftMinutes; }
                 sites.ReadOnly = on || between; minutes.Enabled = !on && !busy && !openEnded.Checked; action.Enabled = !busy && !resting;
                 trialButton.Visible = !on;
@@ -868,15 +1026,36 @@ namespace RitmoFoco {
                     result == 12 ? "Outra sessão já está ativa." : result == 14 ? "A sessão já terminou. Confira a lista antes de iniciar outra." :
                     result == 16 ? "A lista completa pode ter até 50 domínios e 2.000 caracteres." :
                     result == 17 ? "O tempo restante pode chegar a 24 horas." : "O Windows não concluiu a alteração. Confira a permissão de administrador, o Agendador de Tarefas e o acesso ao arquivo hosts.");
-                if (operation == SiteAction.Start) completedPomodoro = 0;
-                if (operation == SiteAction.Start && plan != null) {
-                    if (soundsWindow != null && !soundsWindow.IsDisposed) soundsWindow.Dispose();
-                    plan.Started(current); pomodoro = plan;
-                    soundVolume.Value = plan.Sound.Volume;
-                    plan.Sound.Save(soundPath);
-                    audio.Play(plan.Sound.Track,plan.Sound.Volume);
+                if (operation == SiteAction.Start) {
+                    completedPomodoro = 0;
+                    var selected = profilePicker.SelectedItem as FocusProfile;
+                    trackedSessionId = current.Id;
+                    trackedStartUtc = DateTime.UtcNow;
+                    trackedPlannedMinutes = plan != null ? plan.FocusMinutes : (current.OpenEnded ? 0 : (int)minutes.Value);
+                    trackedProfileName = selected == null ? "Sessão avulsa" : selected.Name;
+                    earlyStopped = false;
+                    if (plan == null && !audio.Active) {
+                        var saved = SoundSettings.Load(CurrentSoundPath());
+                        if (saved.HasSound) audio.ApplyMix(saved,true);
+                    }
                 }
-                if (operation == SiteAction.Stop && pomodoro != null && current.End > DateTime.UtcNow) { audio.Dispose(); pomodoro = null; }
+                if (operation == SiteAction.Start && plan != null) {
+                    plan.Started(current); pomodoro = plan;
+                    plan.Sound.Save(soundPath);
+                    audio.ApplyMix(plan.Sound,plan.Sound.HasSound);
+                }
+                if (operation == SiteAction.Extend && trackedSessionId == current.Id) trackedPlannedMinutes += extra;
+                if (operation == SiteAction.Stop) {
+                    if (current.OpenEnded && trackedSessionId == current.Id) {
+                        int elapsed = (int)Math.Floor((DateTime.UtcNow - trackedStartUtc).TotalMinutes);
+                        if (elapsed >= 1) stats.Record(DateTime.UtcNow,elapsed,false,trackedProfileName);
+                    }
+                    if (current.End > DateTime.UtcNow) {
+                        earlyStopped = true;
+                        trackedSessionId = null;
+                    }
+                    if (pomodoro != null && current.End > DateTime.UtcNow) { audio.Stop(); pomodoro = null; }
+                }
                 if (operation == SiteAction.Start || operation == SiteAction.Add) {
                     var updated = readSession();
                     if (updated != null && updated.Id == current.Id)

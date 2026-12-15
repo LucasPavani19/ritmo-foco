@@ -46,21 +46,29 @@ namespace RitmoFoco {
                 foreach (var size in new[] {form.Size,form.MinimumSize}) {
                     form.Size = size;
                     form.PerformLayout();
-                    foreach (var title in new[] {"Adicionar sites…","+5 min","+10 min","+15 min"}) {
+                    foreach (var title in new[] {"Adicionar sites…","+5 min","+10 min","+15 min","Mixer de sons…"}) {
                         var button = grid.Controls.OfType<FlowLayoutPanel>()
                             .SelectMany(row => row.Controls.OfType<Button>()).Single(item => item.Text == title);
-                        Assert(button.Visible && button.Parent.ClientRectangle.Contains(button.Bounds)
+                        Assert(button.Visible && button.Enabled && button.Parent.ClientRectangle.Contains(button.Bounds)
                             && button.Height >= button.GetPreferredSize(System.Drawing.Size.Empty).Height,
                             "Active button fits at " + size.Width + "x" + size.Height + ": " + title);
+                    }
+                    var header = grid.Controls.OfType<TableLayoutPanel>().First();
+                    var headerButtons = header.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>().ToArray();
+                    foreach (var hb in headerButtons) {
+                        Assert(hb.Visible && hb.Parent.ClientRectangle.Contains(hb.Bounds),
+                            "Header button fits at " + size.Width + "x" + size.Height + ": " + hb.Text);
                     }
                 }
                 var floating = Application.OpenForms.OfType<FloatingClock>().Single();
                 form.WindowState = FormWindowState.Minimized;
                 Application.DoEvents();
-                Assert(floating.Visible,"The floating timer stays visible when the main window is minimized");
+                Assert(form.InTray && !form.Visible && floating.Visible,"Minimizing moves main window to tray while keeping the floating timer visible");
                 floating.Close();
                 Assert(!floating.Visible && !floating.IsDisposed,"Closing the floating timer only hides it");
-                form.WindowState = FormWindowState.Normal;
+                form.RestoreFromTray();
+                Application.DoEvents();
+                Assert(!form.InTray && form.Visible && form.WindowState == FormWindowState.Normal,"Restoring from tray brings the main window back");
                 var showClock = grid.Controls.OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.OfType<Button>())
                     .Single(button => button.Text == "Mostrar cronômetro");
                 showClock.PerformClick();
@@ -72,8 +80,12 @@ namespace RitmoFoco {
             using (var addSites = new AddSites(new[] {"youtube.com"}))
             using (var manage = new ProfilesDialog(
                 new ProfileStore(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"),"profiles.xml")),
-                Guid.Empty,"youtube.com",45)) {
-                foreach (var form in new Form[] { dashboard,addSites,manage }) {
+                Guid.Empty,"youtube.com",45))
+            using (var mixer = new AmbientSounds())
+            using (var modalMixer = new AmbientSounds(new SoundSettings()))
+            using (var pomodoroSetup = new PomodoroDialog(new[] {"youtube.com"}))
+            using (var statsDialog = new StatsDialog(new FocusStatsStore(null))) {
+                foreach (var form in new Form[] { dashboard,addSites,manage,mixer,modalMixer,pomodoroSetup,statsDialog }) {
                     form.Opacity = 0; form.Show(); form.Size = form.MinimumSize; form.PerformLayout();
                     var grid = (TableLayoutPanel)form.Controls[0];
                     var rows = grid.Controls.OfType<FlowLayoutPanel>().Where(row => row.Visible).ToArray();
@@ -128,8 +140,28 @@ namespace RitmoFoco {
                     picker.SelectedIndex = 0;
                     Assert(sites.Text == "avulsa.example" && minutes.Value == 55 && store.Load().Single(item => item.Id == saved.Id).Sites.SequenceEqual(saved.Sites),"Ad hoc draft restored without overwriting profile");
                 }
+                var merged = ProfilesDialog.MergeSitePack("youtube.com\r\ninstagram.com", new[] { "instagram.com", "tiktok.com", "X.COM" });
+                Assert(merged == string.Join(Environment.NewLine, new[] { "youtube.com", "instagram.com", "tiktok.com", "X.COM" }),
+                    "Site pack merge preserves order and avoids case-insensitive duplicates");
+                using (var editor = new ProfilesDialog(store, saved.Id, "youtube.com", 45)) {
+                    editor.Opacity = 0; editor.Show(); editor.Size = editor.MinimumSize; editor.PerformLayout();
+                    var editorGrid = (TableLayoutPanel)editor.Controls[0];
+                    var editorSites = editorGrid.Controls.OfType<TextBox>().Last();
+                    var packBtn = editorGrid.Controls.OfType<FlowLayoutPanel>().SelectMany(r => r.Controls.OfType<Button>())
+                        .Single(b => b.Text == "+ Vídeos");
+                    var mixProfileBtn = editorGrid.Controls.OfType<FlowLayoutPanel>().SelectMany(r => r.Controls.OfType<Button>())
+                        .Single(b => b.Text == "Mixar sons…");
+                    Assert(editorSites.Visible && editorSites.Multiline && mixProfileBtn.Visible && packBtn.Visible,
+                        "Profile editor shows site list, sound mixer button and site pack buttons");
+                    packBtn.PerformClick();
+                    Assert(editorSites.Text.Contains("netflix.com"),"Clicking site pack appends pack domains");
+                }
+                var profileMix = new SoundSettings { MasterVolume = 75 };
+                profileMix.Channels[2] = 50;
+                profileMix.Save(store.SoundPathFor(saved.Id));
+                Assert(File.Exists(store.SoundPathFor(saved.Id)),"Profile sound mix persists alongside profile");
                 foreach (var item in store.Load()) store.Remove(item.Id);
-                Assert(store.Load().Length == 0,"Deleted starter profiles do not reappear");
+                Assert(store.Load().Length == 0 && !File.Exists(store.SoundPathFor(saved.Id)),"Deleted profiles and their sound files do not reappear");
             } finally {
                 File.Delete(path); File.Delete(path + ".lock");
                 if (Directory.Exists(folder)) Directory.Delete(folder);
@@ -288,8 +320,94 @@ namespace RitmoFoco {
                 var grid = (TableLayoutPanel)dialog.Controls[0];
                 var button = grid.Controls.OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.OfType<Button>())
                     .Single(item => item.Text == "Iniciar Pomodoro");
+                var mixButton = grid.Controls.OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.OfType<FlowLayoutPanel>())
+                    .SelectMany(row => row.Controls.OfType<Button>()).Single(item => item.Text == "Mixar sons…");
                 Assert(dialog.Plan.FocusMinutes == 25 && dialog.Plan.BreakMinutes == 5 && dialog.Plan.Total == 4
-                    && button.Parent.ClientRectangle.Contains(button.Bounds),"Pomodoro setup defaults and minimum layout");
+                    && !dialog.Plan.Sound.HasSound && mixButton.Visible
+                    && button.Parent.ClientRectangle.Contains(button.Bounds),"Pomodoro setup defaults, sound mixer button and minimum layout");
+            }
+        }
+        static void CheckSoundSettings() {
+            string folder = Path.Combine(Path.GetTempPath(),"RitmoFoco-sound-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try {
+                string legacyPath = Path.Combine(folder,"som-legacy.txt");
+                File.WriteAllLines(legacyPath,new[] { "2", "45" });
+                var legacy = SoundSettings.Load(legacyPath);
+                Assert(legacy.MasterVolume == 100 && legacy.ChimeEnabled && legacy.Channels[1] == 45 && legacy.ActiveCount == 1
+                    && legacy.Summary() == FocusAudio.Labels[2],"Legacy 2-line sound file loads into corresponding channel");
+
+                var mix = new SoundSettings { MasterVolume = 80, ChimeEnabled = false };
+                mix.Channels[0] = 40;
+                mix.Channels[3] = 65;
+                Assert(mix.Summary() == "Chuva leve + Lareira" && mix.Summary(true) == "Chuva leve + Lareira · 80%",
+                    "Two-track summary formats short names and optional master percentage");
+                string mixPath = Path.Combine(folder,"som-avulsa.txt");
+                mix.Save(mixPath);
+                var reloaded = SoundSettings.Load(mixPath);
+                Assert(reloaded.MasterVolume == 80 && !reloaded.ChimeEnabled && reloaded.Channels[0] == 40 && reloaded.Channels[3] == 65
+                    && reloaded.ActiveCount == 2,"Mix v1 persists master, chime preference and multiple channel volumes");
+
+                Assert(FocusAudio.Presets.Length == 4 && FocusAudio.Presets.All(p => p.CreateSettings(true).ActiveCount >= 2 && p.CreateSettings(false).ChimeEnabled == false),
+                    "All built-in presets configure multi-track mixes and preserve chime toggle");
+
+                reloaded.Channels[4] = 20;
+                Assert(reloaded.Summary() == "3 sons","Three or more tracks summarize as count");
+                reloaded.Clear();
+                Assert(!reloaded.HasSound && reloaded.Summary() == "Silêncio" && reloaded.MasterVolume == 80,
+                    "Clearing channels returns silence while preserving master volume");
+            } finally {
+                Directory.Delete(folder,true);
+            }
+        }
+        static void CheckChime() {
+            byte[] wav = FocusChime.BuildWav();
+            Assert(wav.Length > 80000 && Encoding.ASCII.GetString(wav,0,4) == "RIFF" && Encoding.ASCII.GetString(wav,8,4) == "WAVE"
+                && BitConverter.ToInt16(wav,22) == 1 && BitConverter.ToInt32(wav,24) == 44100 && BitConverter.ToInt16(wav,34) == 16,
+                "Focus chime builds a valid 44.1kHz 16-bit mono WAV");
+            bool nonZero = false;
+            bool soft = true;
+            for (int i = 44; i + 1 < wav.Length; i += 2) {
+                short sample = BitConverter.ToInt16(wav,i);
+                if (sample != 0) nonZero = true;
+                if (Math.Abs((int)sample) > 16000) soft = false;
+            }
+            Assert(soft && nonZero,"Focus chime contains soft audible waveform without clipping");
+        }
+        static void CheckStats() {
+            Assert(FocusSummary.FormatMinutes(0) == "0 min" && FocusSummary.FormatMinutes(45) == "45 min"
+                && FocusSummary.FormatMinutes(60) == "1h" && FocusSummary.FormatMinutes(85) == "1h 25min",
+                "Stats duration formatting handles zero, minutes and hours");
+            string folder = Path.Combine(Path.GetTempPath(),"RitmoFoco-stats-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try {
+                var store = new FocusStatsStore(Path.Combine(folder,"stats.xml"));
+                var nowLocal = new DateTime(2026,12,14,18,0,0,DateTimeKind.Local);
+                store.Record(nowLocal.AddDays(-10).ToUniversalTime(),30,false,"Trabalho");
+                store.Record(nowLocal.AddDays(-2).ToUniversalTime(),25,true,"Estudo");
+                store.Record(nowLocal.AddDays(-1).ToUniversalTime(),40,false,"Estudo");
+                store.Record(nowLocal.ToUniversalTime(),25,true,"Estudo");
+                store.Record(nowLocal.ToUniversalTime(),15,false,"Sessão avulsa");
+
+                var summary = store.Summarize(nowLocal);
+                Assert(summary.TodayMinutes == 40 && summary.WeekMinutes == 105 && summary.TotalMinutes == 135
+                    && summary.TotalSessions == 5 && summary.PomodoroBlocks == 2 && summary.StreakDays == 3
+                    && summary.DailyLabels[6] == "Hoje" && summary.Recent.Length == 5,
+                    "Local stats compute today, week, total, pomodoro blocks and consecutive streak");
+
+                var tomorrowSummary = store.Summarize(nowLocal.AddDays(1));
+                Assert(tomorrowSummary.TodayMinutes == 0 && tomorrowSummary.StreakDays == 3,
+                    "Streak remains active on the following day before first session");
+
+                using (var dialog = new StatsDialog(store)) {
+                    dialog.Opacity = 0; dialog.Show(); dialog.Size = dialog.MinimumSize; dialog.PerformLayout();
+                    var grid = (TableLayoutPanel)dialog.Controls[0];
+                    var recent = grid.Controls.OfType<TextBox>().Single();
+                    Assert(recent.Text.Contains("Estudo") && recent.Text.Contains("Pomodoro"),
+                        "Stats dialog renders recent session history");
+                }
+            } finally {
+                Directory.Delete(folder,true);
             }
         }
         [STAThread] static void Main(string[] args) {
@@ -308,29 +426,62 @@ namespace RitmoFoco {
                     playerWindow.Show(owner);
                     var originalBounds = playerWindow.Bounds;
                     var ownerBounds = owner.Bounds;
-                    var buttons = ((TableLayoutPanel)playerWindow.Controls[0]).Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>().ToArray();
-                    buttons.Single(button => button.Text == "Reproduzir").PerformClick();
+                    var grid = (TableLayoutPanel)playerWindow.Controls[0];
+                    var mixerTable = grid.Controls.OfType<TableLayoutPanel>().Single();
+                    var firstCheck = mixerTable.Controls.OfType<CheckBox>().First();
+                    var buttons = grid.Controls.OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.OfType<Button>()).ToArray();
+                    firstCheck.Checked = true;
                     var waitForPlayback = Stopwatch.StartNew();
                     while (waitForPlayback.ElapsedMilliseconds < 500) {
                         Application.DoEvents();
                         System.Threading.Thread.Sleep(20);
                     }
-                    Assert(buttons.Single(button => button.Text == "Parar").Enabled && owner.Bounds == ownerBounds &&
+                    Assert(buttons.Single(button => button.Text == "Silenciar tudo").Enabled && owner.Bounds == ownerBounds &&
                         playerWindow.Bounds == originalBounds && DpiAwareness() == awareness,
-                        "Clicking Reproduzir preserves both window bounds and DPI mode");
+                        "Toggling mixer track preserves both window bounds and DPI mode");
                     playerWindow.Close();
                     playerWindow.TogglePlayback();
-                    Assert(!playerWindow.Playing && playerWindow.CurrentSound == FocusAudio.Labels[1],"Hidden ambient player can pause");
+                    Assert(!playerWindow.Playing && playerWindow.CurrentSound == FocusAudio.Labels[1],"Hidden ambient mixer can pause");
                     playerWindow.TogglePlayback();
-                    Assert(playerWindow.Playing && playerWindow.CurrentSound == FocusAudio.Labels[1],"Hidden ambient player can resume the same track");
+                    Assert(playerWindow.Playing && playerWindow.CurrentSound == FocusAudio.Labels[1],"Hidden ambient mixer can resume the same mix");
                     playerWindow.Show();
-                    buttons.Single(button => button.Text == "Parar").PerformClick();
-                    Assert(playerWindow.CurrentSound == null,"Stopping clears the active sound");
+                    buttons.Single(button => button.Text == "Chuva na cabana").PerformClick();
+                    Assert(playerWindow.Playing && playerWindow.CurrentSound == "Chuva leve + Lareira",
+                        "Preset button applies multi-track combination and starts playback");
+                    var chimeBox = grid.Controls.OfType<CheckBox>().Single();
+                    chimeBox.Checked = false;
+                    Assert(!chimeBox.Checked,"Chime toggle can be changed inside mixer");
+                    buttons.Single(button => button.Text == "Silenciar tudo").PerformClick();
+                    Assert(playerWindow.CurrentSound == null,"Clearing mixer stops and clears active sound");
                     bool failed = false;
                     sound.Failed += delegate { failed = true; };
+                    var combo = new SoundSettings { MasterVolume = 80 };
+                    combo.Channels[0] = 50;
+                    combo.Channels[3] = 40;
+                    sound.ApplyMix(combo,true);
+                    var p0 = sound.GetPlayer(0);
+                    var p3 = sound.GetPlayer(3);
+                    var comboWait = Stopwatch.StartNew();
+                    while (!failed && comboWait.ElapsedMilliseconds < 6000 && (p0.Position.TotalMilliseconds < 100 || p3.Position.TotalMilliseconds < 100)) {
+                        Application.DoEvents(); System.Threading.Thread.Sleep(20);
+                    }
+                    Assert(!failed && p0.NaturalDuration.HasTimeSpan && p3.NaturalDuration.HasTimeSpan &&
+                        p0.Position.TotalMilliseconds >= 100 && p3.Position.TotalMilliseconds >= 100 &&
+                        Math.Abs(p0.Volume - 0.40) < 0.01 && Math.Abs(p3.Volume - 0.32) < 0.01,
+                        "Multi-track mixer plays rain and fire simultaneously with scaled volumes");
+                    sound.SetMasterVolume(50);
+                    Assert(Math.Abs(p0.Volume - 0.25) < 0.01 && Math.Abs(p3.Volume - 0.20) < 0.01,
+                        "Master volume scales all active tracks");
+                    sound.SetChannelVolume(0,0);
+                    Assert(sound.GetPlayer(0) == null && sound.GetPlayer(3) != null && sound.Playing,
+                        "Muting one track keeps remaining tracks playing");
+                    sound.Stop();
+                    Assert(!sound.Playing && !sound.Active,"Stopping clears active mixer state");
                     for (int i = 1; i < FocusAudio.Assets.Length; i++) {
-                        sound.Play(i,0);
-                        var player = (System.Windows.Media.MediaPlayer)typeof(FocusAudio).GetField("player",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(sound);
+                        var trackMix = new SoundSettings { MasterVolume = 0 };
+                        trackMix.Channels[i - 1] = 50;
+                        sound.ApplyMix(trackMix,true);
+                        var player = sound.GetPlayer(i - 1);
                         var wait = Stopwatch.StartNew();
                         while (!failed && wait.ElapsedMilliseconds < 6000 && player.Position.TotalMilliseconds < 100) {
                             Application.DoEvents(); System.Threading.Thread.Sleep(20);
@@ -341,16 +492,38 @@ namespace RitmoFoco {
                             player.Position.TotalMilliseconds >= 100,"Decoded and playing: " + FocusAudio.Assets[i]);
                         sound.Pause();
                         Assert(!sound.Playing,"Pause");
-                        sound.Play(i,0);
+                        sound.Play();
                         Assert(sound.Playing,"Resume");
                     }
+                }
+                var activeSession = new Session { Id = Guid.NewGuid().ToString("N"), End = DateTime.UtcNow.AddMinutes(10), Sites = new[] {"youtube.com"} };
+                using (var activeDashboard = new Dashboard(delegate { return 0; }, () => activeSession)) {
+                    activeDashboard.Opacity = 0;
+                    activeDashboard.Show();
+                    activeDashboard.Size = activeDashboard.MinimumSize;
+                    activeDashboard.PerformLayout();
+                    var dashGrid = (TableLayoutPanel)activeDashboard.Controls[0];
+                    var mixerBtn = dashGrid.Controls.OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.OfType<Button>())
+                        .Single(b => b.Text == "Mixer de sons…");
+                    mixerBtn.PerformClick();
+                    var liveMixer = Application.OpenForms.OfType<AmbientSounds>().Last();
+                    liveMixer.Opacity = 0;
+                    var checks = ((TableLayoutPanel)liveMixer.Controls[0]).Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<CheckBox>().ToArray();
+                    checks[0].Checked = true;
+                    checks[3].Checked = true;
+                    Application.DoEvents();
+                    var quickVol = dashGrid.Controls.OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.OfType<TrackBar>()).Single();
+                    var ambientBtn = dashGrid.Controls.OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.OfType<Button>())
+                        .Single(b => b.Text.Contains("Chuva leve + Lareira"));
+                    Assert(quickVol.Visible && quickVol.Parent.ClientRectangle.Contains(quickVol.Bounds) && ambientBtn.Visible,
+                        "Active session supports live remixing and displays quick master volume at minimum size");
                 }
                 return;
             }
             var sampleFolder = Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(sampleFolder);
             try {
-                foreach (string name in new[] { "profiles.xml","sites.txt","teste-guiado.txt","som-avulsa.txt","som-" + Guid.NewGuid().ToString("N") + ".txt","meu.txt" })
+                foreach (string name in new[] { "profiles.xml","profiles.xml.lock","stats.xml","stats.xml.lock","sites.txt","teste-guiado.txt","som-avulsa.txt","som-" + Guid.NewGuid().ToString("N") + ".txt","meu.txt" })
                     File.WriteAllText(Path.Combine(sampleFolder,name),"sample");
                 using (var dialog = new Privacidade(sampleFolder,true)) {
                     Assert(dialog.Controls.Count > 0,"Privacy notice and CC0 credits initialize");
@@ -406,6 +579,9 @@ namespace RitmoFoco {
             CheckPrivilegedRelease();
             CheckGuidedTrial();
             CheckPomodoro();
+            CheckSoundSettings();
+            CheckChime();
+            CheckStats();
             CheckProfiles();
             var names = Session.Domains("YouTube.Com\r\nyoutube.com, notícias.com.br;forum.example.org");
             Assert(names.Length==3 && names[1].StartsWith("xn--"),"Domain normalization");

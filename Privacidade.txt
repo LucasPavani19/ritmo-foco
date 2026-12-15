@@ -1,5 +1,5 @@
-﻿Ritmo Foco · Privacidade e permissões
-0.2.1-beta.1 · 14 de dezembro de 2026
+Ritmo Foco · Privacidade e permissões
+0.2.1-beta.2 · 14 de dezembro de 2026
 
 Antes de instalar
 O bloqueio afeta todas as contas deste computador. Instale apenas se tiver autorização para alterar a configuração de rede do PC. A versão beta ainda está sem assinatura digital.
@@ -15,7 +15,7 @@ O auxiliar usa o Windows PowerShell para gravar regras identificadas no arquivo 
 Para sessões com prazo, o Agendador de Tarefas executa a liberação como SYSTEM. A tarefa RitmoFoco-Recuperacao verifica prazos vencidos ao iniciar o Windows e a cada cinco minutos. O modo sem prazo continua após fechar ou reiniciar. A liberação antecipada pelo app exige digitar a frase inteira. Desinstalar remove as regras e tarefas do aplicativo para todas as contas.
 
 Quais dados ficam no computador?
-Perfis, última lista de sites e preferências de áudio ficam em %LOCALAPPDATA%\RitmoFoco. A digitação é conferida localmente. O aplicativo não grava a frase digitada em arquivo. Os sons estão incluídos no executável e funcionam sem microfone. Uma cópia do áudio em %TEMP% pode permanecer após falha.
+Perfis, última lista de sites, histórico local de foco e preferências de áudio ficam em %LOCALAPPDATA%\RitmoFoco. A digitação é conferida localmente. O aplicativo não grava a frase digitada em arquivo. Os sons estão incluídos no executável e funcionam sem microfone. Uma cópia do áudio em %TEMP% pode permanecer após falha.
 
 O aplicativo não solicita conta, não envia telemetria e não coleta histórico de navegação. Testar bloqueio aplica e remove regras locais sem abrir o site escolhido. Relatos enviados voluntariamente pelo GitHub seguem a política de privacidade do GitHub. Evite publicar listas de sites e dados pessoais em relatos de erro.
 
