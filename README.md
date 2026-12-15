@@ -2,9 +2,9 @@
 
 Escolha os sites que mais distraem você e reserve tempo para trabalhar ou estudar no Windows. Se a vontade de abrir um deles aparecer, o Ritmo Foco pede que você digite uma frase inteira antes de liberar o acesso.
 
-**Windows x64 · Português do Brasil · Pré-lançamento 0.2.1-beta.2**
+**Windows x64 · Português do Brasil · Pré-lançamento 0.2.1-beta.3**
 
-[Baixar a versão beta](https://github.com/LucasPavani19/ritmo-foco/releases/tag/v0.2.1-beta.2) · [Instalação](#instalação) · [Permissões](#por-que-o-windows-pede-permissão) · [Política de privacidade](Privacidade.txt)
+[Baixar a versão beta](https://github.com/LucasPavani19/ritmo-foco/releases/tag/v0.2.1-beta.3) · [Instalação](#instalação) · [Permissões](#por-que-o-windows-pede-permissão) · [Política de privacidade](Privacidade.txt)
 
 ![Preparação da sessão com o perfil Estudo e três sites selecionados](docs/images/preparar.png)
 
@@ -15,16 +15,16 @@ O bloqueio vale para **todas as contas do computador** e continua com a janela f
 | Como você quer focar? | O que escolher |
 | --- | --- |
 | Uma sessão com hora para acabar | Defina a duração em minutos e clique em **Iniciar foco avulso**. |
-| Alternar foco e descanso | Clique em **Pomodoro**. O padrão é de quatro blocos de 25 minutos com pausas de 5. |
-| Decidir depois quando terminar | Marque **Sem limite de tempo**. O bloqueio permanece após reiniciar o PC e só termina pelo app com a frase completa. |
-| Apenas ouvir ou mixar sons | Abra **Mixer de sons**, escolha uma combinação pronta ou ajuste cada faixa e o volume geral, ative ou desative o aviso sonoro de conclusão, feche a janela e controle a reprodução pela tela principal ou durante qualquer sessão. |
+| Alternar foco e descanso | Selecione **Pomodoro** e clique em **Configurar Pomodoro**. O padrão é de quatro blocos de 25 minutos com pausas de 5. |
+| Decidir depois quando terminar | Selecione **Sem prazo** e clique em **Iniciar sem prazo**. O bloqueio permanece após reiniciar o PC e só termina pelo app com a frase completa. |
+| Apenas ouvir ou mixar sons | Abra **Sons** no menu lateral, escolha uma combinação pronta ou ajuste cada faixa e o volume geral, ative ou desative o aviso sonoro de conclusão, feche a janela e controle a reprodução pela tela principal ou durante qualquer sessão. |
 
 ## Instalação
 
-1. Baixe **RitmoFoco-0.2.1-beta.2-Setup.exe** e **SHA256SUMS.txt** nos [arquivos do pré-lançamento](https://github.com/LucasPavani19/ritmo-foco/releases/tag/v0.2.1-beta.2).
+1. Baixe **RitmoFoco-0.2.1-beta.3-Setup.exe** e **SHA256SUMS.txt** nos [arquivos do pré-lançamento](https://github.com/LucasPavani19/ritmo-foco/releases/tag/v0.2.1-beta.3).
 2. Esta beta ainda está **sem assinatura digital**. Confira a origem e compare o código SHA-256 do instalador com a linha correspondente no arquivo de verificação. Se houver divergência ou alerta de ameaça, interrompa a instalação.
 3. Feche o Ritmo Foco se estiver atualizando. Execute o instalador, confira a solicitação de administrador e leia a política de privacidade. Deixe **Iniciar Ritmo Foco** marcado para abrir o programa ao concluir.
-4. Escolha um perfil ou digite um domínio por linha, como `youtube.com`. Use **Testar bloqueio** para aplicar e remover temporariamente as regras de um domínio. O teste confere o arquivo local sem abrir o site.
+4. Escolha um perfil ou clique em **Editar lista** e digite um domínio por linha, como `youtube.com`. Use **Testar bloqueio** para aplicar e remover temporariamente as regras de um domínio. O teste confere o arquivo local sem abrir o site.
 
 <details>
 <summary>Como calcular o SHA-256 no PowerShell</summary>
@@ -32,14 +32,14 @@ O bloqueio vale para **todas as contas do computador** e continua com a janela f
 Abra o PowerShell na pasta do download e execute o comando abaixo.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\RitmoFoco-0.2.1-beta.2-Setup.exe
+Get-FileHash -Algorithm SHA256 -LiteralPath .\RitmoFoco-0.2.1-beta.3-Setup.exe
 ```
 
 O valor de **Hash** deve coincidir com o publicado. Essa conferência verifica a integridade do download. A assinatura digital do editor ainda está pendente.
 
 </details>
 
-**Atualização da versão 2.1.8.** Execute o novo instalador por cima da versão instalada. Os perfis são mantidos. A versão do produto é `0.2.1-beta.2` e a versão interna do arquivo é `2.1.10.0`, mantendo a sequência das compilações anteriores.
+**Atualização da versão 2.1.8.** Execute o novo instalador por cima da versão instalada. Os perfis são mantidos. A versão do produto é `0.2.1-beta.3` e a versão interna do arquivo é `2.1.11.0`, mantendo a sequência das compilações anteriores.
 
 ## Durante o foco
 

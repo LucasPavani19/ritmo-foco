@@ -15,8 +15,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Ritmo Foco")]
 [assembly: AssemblyProduct("Ritmo Foco")]
-[assembly: AssemblyVersion("2.1.10.0")]
-[assembly: AssemblyInformationalVersion("0.2.1-beta.2")]
+[assembly: AssemblyVersion("2.1.11.0")]
+[assembly: AssemblyInformationalVersion("0.2.1-beta.3")]
 
 namespace RitmoFoco {
     internal enum SiteAction { Start, TestBlock, Add, Extend, Stop }
@@ -330,21 +330,27 @@ namespace RitmoFoco {
 
     internal class AddSites : Form {
         public string[] Domains { get; private set; }
-        public AddSites(string[] current) {
-            UI.Window(this,"Adicionar sites ao foco",new Size(555,380),new Size(540,405));
+        public AddSites(string[] current, bool editDraft = false) {
+            UI.Window(this,editDraft ? "Editar lista de sites" : "Adicionar sites ao foco",new Size(555,380),new Size(540,405));
             var grid = UI.Grid(); Controls.Add(grid);
-            UI.Add(grid, UI.Title("Adicionar sites"),48);
+            UI.Add(grid, UI.Title(editDraft ? "Editar lista de sites" : "Adicionar sites"),48);
             UI.Add(grid, UI.Label("Digite um domínio por linha. Use Enter para passar ao próximo.",10),44);
             var input = new TextBox { Multiline = true, AcceptsReturn = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical, AccessibleName = "Novos sites, um por linha" };
+            if (editDraft) input.Lines = current;
             UI.Input(input);
             UI.Add(grid,input,0);
             var hint = UI.Label("Por exemplo, instagram.com.",10); UI.Add(grid,hint,48);
             var row = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
-            var confirm = UI.Button("Bloquear sites",true); var cancel = UI.Button("Cancelar");
+            var confirm = UI.Button(editDraft ? "Salvar lista" : "Bloquear sites",true); var cancel = UI.Button("Cancelar");
             cancel.DialogResult = DialogResult.Cancel; CancelButton = cancel;
             row.Controls.Add(confirm); row.Controls.Add(cancel); UI.AddActionRow(grid,row);
             confirm.Click += delegate {
                 try {
+                    if (editDraft) {
+                        Domains = string.IsNullOrWhiteSpace(input.Text) ? new string[0] : Session.DomainLines(input.Text);
+                        DialogResult = DialogResult.OK;
+                        return;
+                    }
                     Domains = Session.DomainLines(input.Text).Except(current,StringComparer.Ordinal).ToArray();
                     if (Domains.Length == 0) throw new FormatException("Todos esses sites já estão bloqueados.");
                     Session.Domains(string.Join(",", current.Concat(Domains)));
@@ -426,7 +432,16 @@ namespace RitmoFoco {
 
     internal class Dashboard : Form {
         readonly TextBox sites = new TextBox { Multiline = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical, AccessibleName = "Domínios a bloquear" };
-        readonly CheckBox openEnded = new CheckBox { Text = "Sem limite de tempo", AutoSize = true, Anchor = AnchorStyles.None, Margin = new Padding(12,4,0,4) };
+        enum FocusMode { Single, Pomodoro, Unlimited }
+        FocusMode mode;
+        readonly FlowLayoutPanel modeRow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty, BackColor = Color.Transparent };
+        readonly FlowLayoutPanel duration = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(0,2,0,2) };
+        readonly FlowLayoutPanel siteActions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, FlowDirection = FlowDirection.RightToLeft };
+        readonly ListBox siteList = new ListBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, IntegralHeight = false,
+            DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 34, AccessibleName = "Sites da sessão" };
+        readonly Button editSites = UI.Button("Editar lista…");
+        internal TableLayoutPanel SessionGrid { get; private set; }
+        internal Button MixerButton { get; private set; }
         AmbientSounds soundsWindow;
         readonly Button ambientToggle = UI.Button("Pausar som");
         bool retryRead;
@@ -438,7 +453,6 @@ namespace RitmoFoco {
         readonly Button action = UI.Button("Encerrar foco antes do fim…");
         readonly Button add = UI.Button("Adicionar sites…");
         readonly Button trialButton = UI.Button("Testar bloqueio…");
-        readonly Button pomodoroButton = UI.Button("Pomodoro · 25 min de foco / 5 min de pausa…");
         readonly Button floatingToggle = UI.Button("Ocultar cronômetro");
         readonly Label listLabel = UI.Label("",10);
         readonly Label heading = UI.Title("Preparar sessão");
@@ -465,7 +479,6 @@ namespace RitmoFoco {
         readonly FocusAudio audio = new FocusAudio();
         readonly TrackBar soundVolume = new TrackBar { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, AutoSize = false, Width = 140, Height = 30, AccessibleName = "Volume geral" };
         readonly Label soundLabel = new Label { Text = "Volume", AutoSize = true, Margin = new Padding(12,9,0,0) };
-        readonly FlowLayoutPanel ambientRow = new FlowLayoutPanel { Dock = DockStyle.Fill };
         string soundPath;
         bool syncingAudio;
         string trackedSessionId;
@@ -494,99 +507,150 @@ namespace RitmoFoco {
             persistPreferences = readSession == null;
             this.profiles = profiles ?? new ProfileStore(Path.Combine(Path.GetDirectoryName(prefs),"profiles.xml"));
             this.stats = stats ?? new FocusStatsStore(persistPreferences ? Path.Combine(Path.GetDirectoryName(prefs),"stats.xml") : null);
-            UI.Window(this,"Ritmo Foco · " + Application.ProductVersion,new Size(685,625),new Size(555,570));
-            StartPosition = FormStartPosition.CenterScreen; ShowInTaskbar = true;
-            var grid = UI.Grid(); Controls.Add(grid);
-            var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,52)); header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            var mark = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, Image = UI.AppIcon.ToBitmap(), Margin = new Padding(2,6,8,6) };
-            var brand = UI.Label("Ritmo Foco",13); brand.Font = new Font("Segoe UI Semibold",13);
-            header.ColumnCount = 3;
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            var headerActions = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Anchor = AnchorStyles.Right, Margin = Padding.Empty };
-            var statsButton = UI.Button("Estatísticas");
-            statsButton.Click += delegate {
+            UI.Window(this,"Ritmo Foco · " + Application.ProductVersion,new Size(980,640),new Size(760,665));
+            StartPosition = FormStartPosition.CenterScreen;
+            ShowInTaskbar = true;
+
+            var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,191));
+            shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            shell.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            Controls.Add(shell);
+            var grid = UI.Grid();
+            grid.Padding = new Padding(24,14,24,15);
+            grid.Margin = Padding.Empty;
+            SessionGrid = grid;
+
+            var side = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Margin = Padding.Empty, Padding = new Padding(13,13,13,12),
+                BackColor = SystemInformation.HighContrast ? SystemColors.Window : Color.FromArgb(16,62,56) };
+            side.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            var brand = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            brand.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,39));
+            brand.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            brand.Controls.Add(new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom,
+                Image = UI.AppIcon.ToBitmap(), Margin = new Padding(5,8,6,8) },0,0);
+            var brandText = UI.Label("Ritmo Foco",13);
+            brandText.ForeColor = SystemInformation.HighContrast ? SystemColors.WindowText : Color.White;
+            brandText.Font = new Font("Segoe UI Semibold",13);
+            brandText.Margin = new Padding(2,0,0,0);
+            brand.Controls.Add(brandText,1,0);
+            UI.Add(side,brand,61);
+            UI.Add(side,NavButton("Sessão",true,() => {
+                siteList.Focus();
+            }),43);
+            UI.Add(side,NavButton("Perfis",false,ManageProfiles),43);
+            MixerButton = NavButton("Sons",false,OpenMixer);
+            UI.Add(side,MixerButton,43);
+            UI.Add(side,NavButton("Estatísticas",false,() => {
                 if (busy || deciding) return;
                 using (var dialog = new StatsDialog(this.stats)) dialog.ShowDialog(this);
-            };
-            var privacy = UI.Button("Privacidade e sons");
-            privacy.Click += delegate {
+            }),43);
+            UI.Add(side,new Panel(),0);
+            ambientToggle.AutoEllipsis = true;
+            ambientToggle.AutoSize = false;
+            ambientToggle.Dock = DockStyle.Fill;
+            ambientToggle.Padding = Padding.Empty;
+            ambientToggle.Margin = new Padding(3,4,3,5);
+            if (!SystemInformation.HighContrast) {
+                ambientToggle.FlatAppearance.BorderSize = 0;
+                ambientToggle.FlatAppearance.MouseOverBackColor = Color.FromArgb(53,111,96);
+                ambientToggle.BackColor = Color.FromArgb(41,96,85);
+                ambientToggle.ForeColor = Color.White;
+            }
+            UI.Add(side,ambientToggle,43);
+            UI.Add(side,NavButton("Privacidade",false,() => {
                 if (busy || deciding) return;
                 using (var dialog = new Privacidade(Path.GetDirectoryName(prefs), active == null && pomodoro == null))
                     if (dialog.ShowDialog(this) == DialogResult.OK) Close();
-            };
-            headerActions.Controls.Add(statsButton);
-            headerActions.Controls.Add(privacy);
-            header.Controls.Add(headerActions,2,0);
-            header.Controls.Add(mark,0,0); header.Controls.Add(brand,1,0); UI.Add(grid,header,52);
-            hero.BackColor = UI.Hero;
-            hero.SizeChanged += delegate {
-                var bounds = hero.ClientRectangle;
-                if (bounds.Width < 24 || bounds.Height < 24) return;
-                int radius = Math.Max(20,Font.Height);
-                using (var outline = new System.Drawing.Drawing2D.GraphicsPath()) {
-                    outline.AddArc(0,0,radius,radius,180,90);
-                    outline.AddArc(bounds.Width-radius,0,radius,radius,270,90);
-                    outline.AddArc(bounds.Width-radius,bounds.Height-radius,radius,radius,0,90);
-                    outline.AddArc(0,bounds.Height-radius,radius,radius,90,90);
-                    outline.CloseFigure();
-                    var previous = hero.Region;
-                    hero.Region = new Region(outline);
-                    if (previous != null) previous.Dispose();
-                }
-            };
-            heading.ForeColor = countdown.ForeColor = clockDetail.ForeColor = UI.HeroText;
-            countdown.Font = new Font("Consolas",42);
-            countdown.AccessibleName = "Tempo restante";
-            UI.Add(hero,heading,49); UI.Add(hero,countdown,76); UI.Add(hero,clockDetail,32);
-            UI.Add(grid,hero,100);
+            }),43);
+            shell.Controls.Add(side,0,0);
+            shell.Controls.Add(grid,1,0);
 
-            var manage = UI.Button("Gerenciar perfis…");
-            profileRow.Controls.Add(new Label { Text = "Perfil", AutoSize = true, Anchor = AnchorStyles.None, Margin = new Padding(0,4,8,4) });
-            profilePicker.Anchor = AnchorStyles.None;
-            profilePicker.Margin = new Padding(3,4,9,4);
-            profileRow.Controls.Add(profilePicker); profileRow.Controls.Add(manage);
-            UI.AddActionRow(grid,profileRow);
+            var top = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            top.Controls.Add(heading,0,0);
+            profileRow.Anchor = AnchorStyles.Right;
+            profileRow.Dock = DockStyle.None;
+            profileRow.AutoSize = true;
+            profileRow.WrapContents = false;
+            profileRow.Margin = Padding.Empty;
+            profilePicker.Margin = new Padding(3,4,2,4);
+            profileRow.Controls.Add(profilePicker);
+            top.Controls.Add(profileRow,1,0);
+            UI.Add(grid,top,48);
 
-            listLabel.Font = new Font("Segoe UI Semibold",11);
-            UI.Add(grid,listLabel,34);
-            sites.Text = "youtube.com"; try { if (File.Exists(prefs)) sites.Text = File.ReadAllText(prefs); } catch (IOException) { }
-            UI.Input(sites);
-            manualSites = sites.Text;
-            UI.Add(grid,sites,0);
-            var duration = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(0,6,0,0) };
-            duration.Controls.Add(minutesLabel); duration.Controls.Add(minutes);
+            hero.Margin = new Padding(0,5,0,9);
+            hero.Padding = new Padding(21,10,21,9);
+            ConfigureHero();
+            AddMode("Avulso", FocusMode.Single, true);
+            AddMode("Pomodoro", FocusMode.Pomodoro, false);
+            AddMode("Sem prazo", FocusMode.Unlimited, false);
+            countdown.Font = new Font("Segoe UI Semibold",37);
+            countdown.AccessibleName = "Tempo de foco";
+            countdown.BackColor = clockDetail.BackColor = Color.Transparent;
+            UI.Add(hero,modeRow,43);
+            UI.Add(hero,countdown,72);
+            UI.Add(hero,clockDetail,32);
+            UI.Add(grid,hero,177);
             minutes.Width = 72;
             minutes.Anchor = AnchorStyles.None;
-            duration.Controls.Add(openEnded);
-            duration.Controls.Add(startSingle);
-            startSingle.Click += delegate { Execute(SiteAction.Start); };
-            duration.Controls.Add(add);
+            duration.Controls.Add(minutesLabel);
+            duration.Controls.Add(minutes);
+            minutes.ValueChanged += delegate { if (active == null && pomodoro == null) UpdateDraftMode(); };
+            UI.AddActionRow(grid,duration);
+
+            var listHeader = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0,6,0,0) };
+            listHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            listHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            listHeader.Controls.Add(listLabel,0,0);
+            listLabel.Font = new Font("Segoe UI Semibold",11);
+            siteActions.AutoSize = true;
+            siteActions.Margin = Padding.Empty;
+            siteActions.Controls.Add(add);
+            siteActions.Controls.Add(editSites);
+            listHeader.Controls.Add(siteActions,1,0);
+            UI.Add(grid,listHeader,52);
+
+            sites.Text = "youtube.com";
+            if (persistPreferences) {
+                try { if (File.Exists(prefs)) sites.Text = File.ReadAllText(prefs); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            manualSites = sites.Text;
+            sites.Visible = false;
+            sites.TabStop = false;
+            Controls.Add(sites);
+            var listFrame = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0,3,0,5), Padding = new Padding(1),
+                BackColor = UI.Border };
+            siteList.BackColor = UI.Surface;
+            siteList.ForeColor = UI.Ink;
+            siteList.DrawItem += DrawSiteItem;
+            siteList.DoubleClick += delegate { if (editSites.Enabled && editSites.Visible) EditSiteList(); };
+            listFrame.Controls.Add(siteList);
+            UI.Add(grid,listFrame,0);
+            editSites.Click += delegate { EditSiteList(); };
+            RefreshSiteList();
+
+            var soundControls = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty };
             soundLabel.Anchor = soundVolume.Anchor = AnchorStyles.None;
-            duration.Controls.Add(soundLabel); duration.Controls.Add(soundVolume);
+            soundControls.Controls.Add(soundLabel);
+            soundControls.Controls.Add(soundVolume);
+            UI.AddActionRow(grid,soundControls);
             soundVolume.Scroll += delegate {
                 if (syncingAudio) return;
                 audio.SetMasterVolume(soundVolume.Value);
                 PersistCurrentMix();
             };
             audio.Failed += delegate { status.Text = "O áudio não pôde ser reproduzido. O cronômetro continua ativo."; };
-            UI.AddActionRow(grid,duration);
-            var options = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(0,3,0,0) };
-            var soundButton = UI.Button("Mixer de sons…");
-            options.Controls.Add(pomodoroButton);
-            options.Controls.Add(soundButton);
-            UI.AddActionRow(grid,options);
-            ambientRow.Controls.Add(ambientToggle);
-            UI.AddActionRow(grid,ambientRow);
             ambientToggle.Click += delegate {
-                if (!audio.Active || !audio.HasSound) return;
                 if (audio.Playing) audio.Pause();
-                else audio.Play();
+                else if (audio.Active && audio.HasSound) audio.Play();
+                else OpenMixer();
             };
             audio.StateChanged += delegate { UpdateAudioControls(); };
             UpdateAudioControls();
-            openEnded.CheckedChanged += delegate { Sync(); };
-            soundButton.Click += delegate { OpenMixer(); };
             var trayOpen = new ToolStripMenuItem("Abrir Ritmo Foco");
             trayOpen.Click += delegate { RestoreFromTray(); };
             traySoundToggle.Click += delegate {
@@ -638,41 +702,23 @@ namespace RitmoFoco {
             status.ForeColor = UI.Muted;
             UI.Add(grid,status,44);
             var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
-            footer.Controls.Add(action); footer.Controls.Add(trialButton); footer.Controls.Add(floatingToggle);
+            footer.Controls.Add(startSingle); footer.Controls.Add(action); footer.Controls.Add(floatingToggle); footer.Controls.Add(trialButton);
+            startSingle.Click += delegate {
+                if (mode == FocusMode.Pomodoro) ConfigurePomodoro();
+                else Execute(SiteAction.Start);
+            };
             UI.AddActionRow(grid,footer);
             profilePicker.SelectedIndexChanged += delegate { if (!loadingProfiles && active == null) ApplyProfile(); };
-            sites.TextChanged += delegate { if (active == null && pomodoro == null && profilePicker.SelectedIndex == 0) manualSites = sites.Text; };
-            minutes.ValueChanged += delegate { if (active == null && profilePicker.SelectedIndex == 0) manualMinutes = minutes.Value; };
-            manage.Click += delegate {
-                if (busy || active != null) return;
-                try {
-                    var selected = profilePicker.SelectedItem as FocusProfile;
-                    bool wasPlaying = audio.Playing;
-                    if (wasPlaying) audio.Pause();
-                    using (var editor = new ProfilesDialog(this.profiles, selected == null ? Guid.Empty : selected.Id, sites.Text, (int)minutes.Value)) {
-                        editor.ShowDialog(this);
-                        if (editor.ProfilesChanged) ReloadProfiles(editor.SelectedId);
-                    }
-                    if (wasPlaying && !audio.Playing && audio.HasSound) audio.Play();
-                } catch (Exception ex) { MessageBox.Show(this,ex.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Warning); }
+            sites.TextChanged += delegate {
+                if (active == null && pomodoro == null && profilePicker.SelectedIndex == 0) manualSites = sites.Text;
+                RefreshSiteList();
             };
+            minutes.ValueChanged += delegate { if (active == null && profilePicker.SelectedIndex == 0) manualMinutes = minutes.Value; };
             action.Click += delegate {
                 if (active != null) Execute(SiteAction.Stop);
                 else if (pomodoro == null || pomodoro.Phase == PomodoroPhase.Ready) Execute(SiteAction.Start,plan: pomodoro);
             };
             add.Click += delegate { Execute(SiteAction.Add); };
-            pomodoroButton.Click += delegate {
-                if (busy || active != null || pomodoro != null) return;
-                try {
-                    soundPath = CurrentSoundPath();
-                    bool wasPlaying = audio.Playing;
-                    if (wasPlaying) audio.Pause();
-                    using (var setup = new PomodoroDialog(Session.DomainLines(sites.Text),soundPath)) {
-                        if (setup.ShowDialog(this) == DialogResult.OK) Execute(SiteAction.Start,plan: setup.Plan);
-                        else if (wasPlaying) audio.Play();
-                    }
-                } catch (FormatException e) { MessageBox.Show(this,e.Message,Text); }
-            };
             trialButton.Click += delegate {
                 if (busy || active != null) return;
                 if (pomodoro != null) { audio.Stop(); pomodoro = null; sites.Text = sessionDraft; Sync(); return; }
@@ -706,6 +752,180 @@ namespace RitmoFoco {
             Disposed += delegate { timer.Dispose(); audio.Dispose(); trayIcon.Visible = false; trayIcon.Dispose(); trayMenu.Dispose(); if (soundsWindow != null) soundsWindow.Dispose(); if (floatingClock != null) floatingClock.Dispose(); };
             Sync();
         }
+        void ManageProfiles() {
+            if (busy || deciding || active != null || pomodoro != null) return;
+            try {
+                var selected = profilePicker.SelectedItem as FocusProfile;
+                bool wasPlaying = audio.Playing;
+                if (wasPlaying) audio.Pause();
+                using (var editor = new ProfilesDialog(this.profiles, selected == null ? Guid.Empty : selected.Id, sites.Text, (int)minutes.Value)) {
+                    editor.ShowDialog(this);
+                    if (editor.ProfilesChanged) ReloadProfiles(editor.SelectedId);
+                }
+                if (wasPlaying && !audio.Playing && audio.HasSound) audio.Play();
+            } catch (Exception ex) { MessageBox.Show(this,ex.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Warning); }
+        }
+        void ConfigurePomodoro() {
+            if (busy || active != null || pomodoro != null) return;
+            try {
+                soundPath = CurrentSoundPath();
+                using (var setup = new PomodoroDialog(Session.DomainLines(sites.Text),soundPath)) {
+                    if (setup.ShowDialog(this) == DialogResult.OK) Execute(SiteAction.Start,plan: setup.Plan);
+                }
+            } catch (FormatException e) { MessageBox.Show(this,e.Message,Text); }
+        }
+        static Button NavButton(string name, bool selected, Action invoke) {
+            var button = new Button { Text = name, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(13,0,0,0), Margin = new Padding(0,2,0,2) };
+            if (!SystemInformation.HighContrast) {
+                button.FlatStyle = FlatStyle.Flat;
+                button.FlatAppearance.BorderSize = 0;
+                button.FlatAppearance.MouseOverBackColor = Color.FromArgb(41,96,85);
+                button.FlatAppearance.MouseDownBackColor = Color.FromArgb(34,80,71);
+                button.BackColor = selected ? Color.FromArgb(41,96,85) : Color.FromArgb(16,62,56);
+                button.ForeColor = Color.FromArgb(233,251,244);
+            }
+            button.Click += delegate { invoke(); };
+            return button;
+        }
+
+        void ConfigureHero() {
+            hero.BackColor = UI.Hero;
+            if (!SystemInformation.HighContrast) {
+                using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("serra.png")) {
+                    if (resource != null) {
+                        using (var illustration = new Bitmap(resource)) hero.BackgroundImage = new Bitmap(illustration);
+                        hero.BackgroundImageLayout = ImageLayout.Stretch;
+                    }
+                }
+                hero.SizeChanged += delegate {
+                    var bounds = hero.ClientRectangle;
+                    const int diameter = 22;
+                    if (bounds.Width < diameter || bounds.Height < diameter) return;
+                    using (var path = new System.Drawing.Drawing2D.GraphicsPath()) {
+                        path.AddArc(bounds.Left,bounds.Top,diameter,diameter,180,90);
+                        path.AddArc(bounds.Right-diameter,bounds.Top,diameter,diameter,270,90);
+                        path.AddArc(bounds.Right-diameter,bounds.Bottom-diameter,diameter,diameter,0,90);
+                        path.AddArc(bounds.Left,bounds.Bottom-diameter,diameter,diameter,90,90);
+                        path.CloseFigure();
+                        var previous = hero.Region;
+                        hero.Region = new Region(path);
+                        if (previous != null) previous.Dispose();
+                    }
+                };
+            }
+            hero.Disposed += delegate {
+                var image = hero.BackgroundImage;
+                if (image != null) image.Dispose();
+            };
+        }
+
+        void SetHeroState(bool running) {
+            // The illustration stays visible during focus, so the clock uses the same colors.
+            countdown.ForeColor = clockDetail.ForeColor = hero.BackgroundImage == null ? UI.HeroText : UI.Ink;
+            modeRow.Visible = !running;
+            hero.RowStyles[hero.GetRow(modeRow)].Height = running ? 4 : 43;
+            SessionGrid.RowStyles[SessionGrid.GetRow(hero)].Height = running ? 132 : 177;
+        }
+
+        void AddMode(string title, FocusMode value, bool selected) {
+            var button = new RadioButton { Text = title, Appearance = Appearance.Button, AutoSize = true,
+                Checked = selected, Padding = new Padding(9,4,9,4), Margin = new Padding(0,2,6,2),
+                TextAlign = ContentAlignment.MiddleCenter, UseVisualStyleBackColor = true };
+            if (!SystemInformation.HighContrast) {
+                button.FlatStyle = FlatStyle.Flat;
+                button.FlatAppearance.BorderSize = 0;
+                button.FlatAppearance.CheckedBackColor = UI.Accent;
+                button.FlatAppearance.MouseOverBackColor = Color.FromArgb(208,232,220);
+            }
+            Action style = delegate {
+                if (SystemInformation.HighContrast) return;
+                button.ForeColor = button.Checked ? Color.White : UI.Ink;
+                button.BackColor = button.Checked ? UI.Accent : Color.FromArgb(246,251,247);
+                button.FlatAppearance.MouseOverBackColor = button.Checked ? UI.Accent : Color.FromArgb(208,232,220);
+            };
+            button.CheckedChanged += delegate {
+                style();
+                if (!button.Checked) return;
+                mode = value;
+                UpdateDraftMode();
+            };
+            style();
+            modeRow.Controls.Add(button);
+        }
+
+        void UpdateDraftMode() {
+            bool preparing = active == null && pomodoro == null;
+            UI.SetActionRowVisible(duration,preparing && mode == FocusMode.Single);
+            if (!preparing) return;
+            switch (mode) {
+                case FocusMode.Pomodoro:
+                    countdown.Text = "25:00";
+                    clockDetail.Text = "4 blocos · 5 min de pausa · ajustável";
+                    startSingle.Text = "Configurar Pomodoro…";
+                    break;
+                case FocusMode.Unlimited:
+                    countdown.Text = "Sem prazo";
+                    clockDetail.Text = "Encerre quando decidir digitar a frase.";
+                    startSingle.Text = "Iniciar sem prazo";
+                    break;
+                default:
+                    var durationValue = TimeSpan.FromMinutes((double)minutes.Value);
+                    countdown.Text = durationValue.TotalHours >= 1
+                        ? ((int)durationValue.TotalHours).ToString("00") + durationValue.ToString(@"\:mm\:ss")
+                        : durationValue.ToString(@"mm\:ss");
+                    clockDetail.Text = "Uma sessão · prazo definido por você";
+                    startSingle.Text = "Iniciar foco avulso";
+                    break;
+            }
+        }
+
+        void RefreshSiteList() {
+            siteList.BeginUpdate();
+            try {
+                siteList.Items.Clear();
+                siteList.Items.AddRange(sites.Lines.Where(site => !string.IsNullOrWhiteSpace(site)).ToArray());
+            } finally { siteList.EndUpdate(); }
+            UpdateSiteCaption();
+        }
+
+        void UpdateSiteCaption() {
+            var label = active != null ? "Sites bloqueados" : pomodoro != null ? "Sites do próximo bloco" : "Sites a bloquear";
+            listLabel.Text = label + "  ·  " + siteList.Items.Count;
+        }
+
+        void EditSiteList() {
+            if (busy || deciding || active != null || pomodoro != null) return;
+            using (var editor = new AddSites(sites.Lines,true)) {
+                if (editor.ShowDialog(this) == DialogResult.OK) sites.Lines = editor.Domains;
+            }
+        }
+
+        void DrawSiteItem(object sender, DrawItemEventArgs e) {
+            if (e.Index < 0 || e.Index >= siteList.Items.Count) return;
+            string site = siteList.Items[e.Index].ToString();
+            e.DrawBackground();
+            bool selected = (e.State & DrawItemState.Selected) != 0;
+            if (SystemInformation.HighContrast) {
+                TextRenderer.DrawText(e.Graphics,site,e.Font,e.Bounds,selected ? SystemColors.HighlightText : SystemColors.WindowText,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            } else {
+                var swatch = new Rectangle(e.Bounds.X+12,e.Bounds.Y+6,22,22);
+                using (var brush = new SolidBrush(Color.FromArgb(220,239,231))) e.Graphics.FillEllipse(brush,swatch);
+                var marker = site.Trim().Length == 0 ? "·" : site.Trim().Substring(0,1).ToUpperInvariant();
+                TextRenderer.DrawText(e.Graphics,marker,e.Font,swatch,UI.Accent,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                var text = new Rectangle(e.Bounds.X+44,e.Bounds.Y,e.Bounds.Width-50,e.Bounds.Height);
+                TextRenderer.DrawText(e.Graphics,site,e.Font,text,selected ? SystemColors.HighlightText : UI.Ink,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                if (!selected) {
+                    using (var pen = new Pen(Color.FromArgb(231,240,235)))
+                        e.Graphics.DrawLine(pen,e.Bounds.X+10,e.Bounds.Bottom-1,e.Bounds.Right-10,e.Bounds.Bottom-1);
+                }
+            }
+            e.DrawFocusRectangle();
+        }
+
         void ReloadProfiles(Guid id) {
             var items = profiles.Load();
             loadingProfiles = true;
@@ -789,8 +1009,8 @@ namespace RitmoFoco {
         void UpdateAudioControls() {
             if (IsDisposed || Disposing) return;
             bool showAmbient = audio.Active && audio.HasSound;
-            if (showAmbient) ambientToggle.Text = audio.CurrentMix.Summary() + (audio.Playing ? " · Pausar" : " · Retomar");
-            UI.SetActionRowVisible(ambientRow,showAmbient);
+            ambientToggle.Text = showAmbient ? (audio.Playing ? "Pausar som" : "Retomar som") : "Ouvir sons…";
+            ambientToggle.AccessibleDescription = showAmbient ? audio.CurrentMix.Summary() : null;
             syncingAudio = true;
             try {
                 soundVolume.Value = audio.CurrentMix.MasterVolume;
@@ -914,37 +1134,29 @@ namespace RitmoFoco {
                 }
                 bool between = !on && pomodoro != null;
                 bool resting = between && pomodoro.Phase == PomodoroPhase.Break;
+                editSites.Enabled = !busy;
                 UpdateAudioControls();
                 if (!on && wasActive) { sites.Text = sessionDraft; minutes.Value = draftMinutes; }
-                sites.ReadOnly = on || between; minutes.Enabled = !on && !busy && !openEnded.Checked; action.Enabled = !busy && !resting;
+                sites.ReadOnly = on || between; minutes.Enabled = !on && !busy && mode == FocusMode.Single; action.Enabled = !busy && !resting;
                 trialButton.Visible = !on;
                 trialButton.Enabled = !busy;
                 trialButton.Text = between ? "Encerrar ciclo" : "Testar bloqueio…";
-                pomodoroButton.Visible = !on && !between;
-                pomodoroButton.Enabled = !busy;
-                sites.TabStop = !on && !between;
+                siteList.AccessibleName = on ? "Sites bloqueados" : "Sites a bloquear";
+                editSites.Visible = !on && !between;
+                editSites.Enabled = !busy;
                 add.Visible = on; add.Enabled = on && !busy && active.End > DateTime.UtcNow;
-                countdown.Visible = on || resting;
-                openEnded.Visible = !on && !between;
-                openEnded.Enabled = !busy;
+                SetHeroState(on || between);
+                modeRow.Enabled = !busy;
                 extensions.Enabled = add.Enabled && !active.OpenEnded;
-                var layout = (TableLayoutPanel)hero.Parent;
-                bool showTimer = on || resting;
-                hero.BackColor = showTimer || SystemInformation.HighContrast ? UI.Hero : Color.FromArgb(226,240,235);
-                heading.ForeColor = countdown.ForeColor = showTimer ? UI.HeroText : UI.Ink;
-                clockDetail.ForeColor = showTimer ? UI.HeroText : UI.Muted;
-                layout.RowStyles[layout.GetRow(hero)].Height = on || resting ? 181 : 102;
-                hero.RowStyles[hero.GetRow(countdown)].Height = on || resting ? 76 : 0;
                 UI.SetActionRowVisible(extensions,on && !active.OpenEnded);
-                UI.SetActionRowVisible(profileRow,!on && !between);
+                profileRow.Visible = !on && !between;
                 profileRow.Enabled = !busy;
-                minutes.Visible = minutesLabel.Visible = !on && !between;
-                heading.Text = pomodoro != null ? (on ? "Pomodoro · foco" : resting ? "Pomodoro · pausa" : "Pausa concluída") :
-                    on ? (active.Id == resumedSessionId ? "Sessão retomada" : "Sessão em andamento") : completedPomodoro > 0 ? "Ciclo concluído" : "Preparar sessão";
-                listLabel.Text = on ? "Sites bloqueados" : between ? "Sites do próximo bloco" : "Sites a bloquear   ·   um domínio por linha";
+                UpdateDraftMode();
+                heading.Text = pomodoro != null ? (on ? "Pomodoro · foco" : resting ? "Pomodoro · pausa" : "Próximo bloco") :
+                    on ? (active.Id == resumedSessionId ? "Sessão retomada" : "Sessão em andamento") : completedPomodoro > 0 ? "Ciclo concluído" : "Nova sessão";
+                UpdateSiteCaption();
                 startSingle.Visible = !on && !between;
                 startSingle.Enabled = !busy;
-                startSingle.Text = openEnded.Checked ? "Iniciar sem prazo" : "Iniciar foco avulso";
                 action.Visible = on || between;
                 action.Text = on ? "Encerrar foco antes do fim…" : "Iniciar próximo bloco";
                 UI.StyleAction(action,!on);
@@ -952,7 +1164,7 @@ namespace RitmoFoco {
                     if (!sites.Lines.SequenceEqual(active.Sites)) sites.Lines = active.Sites;
                     if (!wasActive) {
                         sites.Select(0,0);
-                        if (sites.Focused && add.Enabled) add.Focus();
+                        if (siteList.Focused && add.Enabled) add.Focus();
                     }
                     double remaining = (active.End - DateTime.UtcNow).TotalMilliseconds;
                     RefreshClock();
@@ -967,9 +1179,9 @@ namespace RitmoFoco {
                     clockDetail.Text = "Blocos concluídos: " + pomodoro.Completed + " de " + pomodoro.Total;
                     status.Text = resting ? "Os sites estão liberados durante a pausa." : "Quando estiver pronto, inicie o próximo bloco.";
                     if (resting) { RefreshClock(); timer.Interval = 250; timer.Start(); }
+                    else countdown.Text = "Pronto";
                 } else {
-                    clockDetail.Text = completedPomodoro > 0 ? completedPomodoro + " blocos concluídos · sites liberados" : "Escolha um perfil ou monte sua lista de bloqueio.";
-                    status.Text = openEnded.Checked ? "O foco sem prazo só termina pelo app após digitar a frase." : "Os sites acima valem para o foco avulso e para o Pomodoro.";
+                    status.Text = completedPomodoro > 0 ? "Sites liberados. " + completedPomodoro + " blocos concluídos." : "O bloqueio afeta todas as contas do computador.";
                     if (!profilesReady) {
                         try { ReloadProfiles(Guid.Empty); }
                         catch (Exception) { status.Text = "Não foi possível carregar os perfis salvos. Você ainda pode iniciar uma sessão avulsa."; }
@@ -977,7 +1189,7 @@ namespace RitmoFoco {
                 }
                 UpdateFloatingClock();
             } catch (Exception e) {
-                add.Enabled = startSingle.Enabled = action.Enabled = false;
+                add.Enabled = editSites.Enabled = startSingle.Enabled = action.Enabled = false;
                 status.Text = "Falha ao ler a sessão: " + e.Message;
                 retryRead = true;
                 timer.Interval = 3000;
@@ -986,7 +1198,7 @@ namespace RitmoFoco {
         }
         async void Execute(SiteAction operation, int extra = 0, PomodoroCycle plan = null, string testDomain = null) {
             if (busy || deciding) return;
-            busy = true; profileRow.Enabled = extensions.Enabled = add.Enabled = action.Enabled = startSingle.Enabled = false;
+            busy = true; modeRow.Enabled = editSites.Enabled = false; profileRow.Enabled = extensions.Enabled = add.Enabled = action.Enabled = startSingle.Enabled = false;
             try {
                 Session current = readSession();
                 if (operation == SiteAction.TestBlock) {
@@ -995,7 +1207,7 @@ namespace RitmoFoco {
                 } else if (operation == SiteAction.Start) {
                     if (current != null) return;
                     string[] domains = plan == null ? Session.DomainLines(sites.Text) : plan.Sites;
-                    int? duration = plan == null && openEnded.Checked ? (int?)null :
+                    int? duration = plan == null && mode == FocusMode.Unlimited ? (int?)null :
                         (plan == null ? (int)minutes.Value : plan.FocusMinutes);
                     using (var confirm = new StartConfirmation(duration,plan != null)) {
                         if (confirm.ShowDialog(this) != DialogResult.OK) return;
@@ -1056,7 +1268,7 @@ namespace RitmoFoco {
                     }
                     if (pomodoro != null && current.End > DateTime.UtcNow) { audio.Stop(); pomodoro = null; }
                 }
-                if (operation == SiteAction.Start || operation == SiteAction.Add) {
+                if (persistPreferences && (operation == SiteAction.Start || operation == SiteAction.Add)) {
                     var updated = readSession();
                     if (updated != null && updated.Id == current.Id)
                         try { Directory.CreateDirectory(Path.GetDirectoryName(prefs)); File.WriteAllLines(prefs,updated.Sites); } catch (Exception) { /* Preferences are optional. */ }

@@ -42,23 +42,22 @@ namespace RitmoFoco {
             using (var form = new Dashboard(delegate { return 0; }, () => active)) {
                 form.Opacity = 0;
                 form.Show();
-                var grid = (TableLayoutPanel)form.Controls[0];
+                var grid = form.SessionGrid;
                 foreach (var size in new[] {form.Size,form.MinimumSize}) {
                     form.Size = size;
                     form.PerformLayout();
-                    foreach (var title in new[] {"Adicionar sites…","+5 min","+10 min","+15 min","Mixer de sons…"}) {
+                    foreach (var title in new[] {"+5 min","+10 min","+15 min"}) {
                         var button = grid.Controls.OfType<FlowLayoutPanel>()
                             .SelectMany(row => row.Controls.OfType<Button>()).Single(item => item.Text == title);
                         Assert(button.Visible && button.Enabled && button.Parent.ClientRectangle.Contains(button.Bounds)
                             && button.Height >= button.GetPreferredSize(System.Drawing.Size.Empty).Height,
                             "Active button fits at " + size.Width + "x" + size.Height + ": " + title);
                     }
-                    var header = grid.Controls.OfType<TableLayoutPanel>().First();
-                    var headerButtons = header.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>().ToArray();
-                    foreach (var hb in headerButtons) {
-                        Assert(hb.Visible && hb.Parent.ClientRectangle.Contains(hb.Bounds),
-                            "Header button fits at " + size.Width + "x" + size.Height + ": " + hb.Text);
-                    }
+                    var addSites = grid.Controls.OfType<TableLayoutPanel>().SelectMany(row => row.Controls.OfType<FlowLayoutPanel>())
+                        .SelectMany(row => row.Controls.OfType<Button>()).Single(item => item.Text == "Adicionar sites…");
+                    Assert(addSites.Visible && addSites.Enabled && addSites.Parent.ClientRectangle.Contains(addSites.Bounds),"Add sites remains usable during focus");
+                    Assert(form.MixerButton.Visible && form.MixerButton.Parent.ClientRectangle.Contains(form.MixerButton.Bounds),
+                        "Sidebar mixer button fits at " + size.Width + "x" + size.Height + " " + form.MixerButton.Bounds + " inside " + form.MixerButton.Parent.ClientRectangle + " visible=" + form.MixerButton.Visible);
                 }
                 var floating = Application.OpenForms.OfType<FloatingClock>().Single();
                 form.WindowState = FormWindowState.Minimized;
@@ -87,19 +86,22 @@ namespace RitmoFoco {
             using (var statsDialog = new StatsDialog(new FocusStatsStore(null))) {
                 foreach (var form in new Form[] { dashboard,addSites,manage,mixer,modalMixer,pomodoroSetup,statsDialog }) {
                     form.Opacity = 0; form.Show(); form.Size = form.MinimumSize; form.PerformLayout();
-                    var grid = (TableLayoutPanel)form.Controls[0];
+                    var grid = form == dashboard ? dashboard.SessionGrid : (TableLayoutPanel)form.Controls[0];
                     var rows = grid.Controls.OfType<FlowLayoutPanel>().Where(row => row.Visible).ToArray();
                     if (form == dashboard) {
                         var duration = rows.Single(row => row.Controls.OfType<NumericUpDown>().Any());
-                        var minutes = duration.Controls.OfType<NumericUpDown>().Single();
-                        var indefinite = duration.Controls.OfType<CheckBox>().Single();
-                        Assert(duration.Controls.OfType<Button>().Single(button => button.Visible).Text == "Iniciar foco avulso" &&
-                            rows.Where(row => row != duration).SelectMany(row => row.Controls.OfType<Button>())
-                                .Any(button => button.Visible && button.Text.Contains("25 min de foco / 5 min de pausa")),
-                            "Ad hoc start uses its own duration row and Pomodoro shows its separate defaults");
-                        Assert(duration.ClientRectangle.Contains(indefinite.Bounds) &&
-                            Math.Abs((minutes.Top + minutes.Height / 2) - (indefinite.Top + indefinite.Height / 2)) <= 3,
-                            "Duration and open-ended mode align at minimum window size");
+                        var modeButtons = grid.Controls.OfType<TableLayoutPanel>().SelectMany(panel => panel.Controls.OfType<FlowLayoutPanel>())
+                            .SelectMany(row => row.Controls.OfType<RadioButton>()).ToArray();
+                        var primary = rows.SelectMany(row => row.Controls.OfType<Button>()).Single(button => button.Text == "Iniciar foco avulso");
+                        Assert(modeButtons.Select(button => button.Text).SequenceEqual(new[] {"Avulso","Pomodoro","Sem prazo"}) &&
+                            modeButtons.All(button => button.Parent.ClientRectangle.Contains(button.Bounds)) &&
+                            duration.Controls.OfType<NumericUpDown>().Single().Visible, "All session modes and the editable duration fit at minimum size");
+                        modeButtons[1].Checked = true;
+                        Assert(primary.Text == "Configurar Pomodoro…" && !duration.Visible,"Pomodoro uses the primary action and hides the single-session duration");
+                        modeButtons[2].Checked = true;
+                        Assert(primary.Text == "Iniciar sem prazo" && !duration.Visible,"Open-ended mode uses the same primary action");
+                        modeButtons[0].Checked = true;
+                        Assert(primary.Text == "Iniciar foco avulso" && duration.Visible,"Timed mode restores its duration input");
                     }
                     foreach (var row in rows.Where(row => row.Controls.OfType<Button>().Any(button => button.Visible))) {
                         Assert(grid.RowStyles[grid.GetRow(row)].SizeType == SizeType.AutoSize,
@@ -108,6 +110,56 @@ namespace RitmoFoco {
                             Assert(row.ClientRectangle.Contains(button.Bounds) && button.Height >= button.GetPreferredSize(System.Drawing.Size.Empty).Height,
                                 form.Text + ": button fits at minimum size: " + button.Text);
                     }
+                }
+            }
+        }
+        static void CheckModeLaunch() {
+            foreach (string mode in new[] {"Avulso","Pomodoro","Sem prazo"}) {
+                Session started = null;
+                Exception failure = null;
+                using (var form = new Dashboard((session,operation) => {
+                    if (operation == SiteAction.Start) started = session;
+                    return 0;
+                }, () => null))
+                using (var advance = new Timer { Interval = 85 }) {
+                    form.Opacity = 0;
+                    bool confirmed = false;
+                    var timeout = Stopwatch.StartNew();
+                    form.Shown += delegate {
+                        form.BeginInvoke(new Action(delegate {
+                            try {
+                                var grid = form.SessionGrid;
+                                var launcher = grid.Controls.OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.OfType<Button>())
+                                    .Single(button => button.Text == "Iniciar foco avulso");
+                                var modeButtons = grid.Controls.OfType<TableLayoutPanel>().SelectMany(panel => panel.Controls.OfType<FlowLayoutPanel>())
+                                    .SelectMany(row => row.Controls.OfType<RadioButton>());
+                                modeButtons.Single(button => button.Text == mode).Checked = true;
+                                launcher.PerformClick();
+                            } catch (Exception e) {
+                                failure = e;
+                                form.Close();
+                            }
+                        }));
+                    };
+                    advance.Tick += delegate {
+                        var warning = Application.OpenForms.OfType<StartConfirmation>().FirstOrDefault();
+                        var config = Application.OpenForms.OfType<PomodoroDialog>().FirstOrDefault();
+                        if (warning != null && warning.Visible) {
+                            confirmed = true;
+                            warning.DialogResult = DialogResult.OK;
+                        } else if (config != null && config.Visible) {
+                            config.DialogResult = DialogResult.OK;
+                        } else if (started != null || timeout.ElapsedMilliseconds >= 5000) form.Close();
+                    };
+                    advance.Start();
+                    Application.Run(form);
+                    if (failure != null) throw new InvalidOperationException(mode + " failed",failure);
+                    Assert(confirmed && started != null && started.Sites.Contains("youtube.com"),
+                        mode + " routes the selected sites through confirmation to the session broker");
+                    int expected = mode == "Pomodoro" ? 25 : 45;
+                    Assert(mode == "Sem prazo" ? started.OpenEnded :
+                        Math.Abs((started.End-DateTime.UtcNow).TotalMinutes-expected) < 0.1,
+                        mode + " requests the right session deadline");
                 }
             }
         }
@@ -129,9 +181,9 @@ namespace RitmoFoco {
                 Assert(duplicate,"Reject duplicate profile names");
                 using (var form = new Dashboard(delegate { return 0; }, () => null, store)) {
                     form.Opacity = 0; form.Show(); form.Size = form.MinimumSize; form.PerformLayout();
-                    var grid = (TableLayoutPanel)form.Controls[0];
-                    var picker = grid.Controls.OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.OfType<ComboBox>()).Single();
-                    var sites = grid.Controls.OfType<TextBox>().Single();
+                    var grid = form.SessionGrid;
+                    var picker = grid.Controls.OfType<TableLayoutPanel>().SelectMany(panel => panel.Controls.OfType<FlowLayoutPanel>()).SelectMany(row => row.Controls.OfType<ComboBox>()).Single();
+                    var sites = form.Controls.OfType<TextBox>().Single();
                     var minutes = grid.Controls.OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.OfType<NumericUpDown>()).Single();
                     sites.Text = "avulsa.example"; minutes.Value = 55;
                     picker.SelectedItem = picker.Items.Cast<object>().Single(item => item.ToString() == saved.Name);
@@ -502,9 +554,8 @@ namespace RitmoFoco {
                     activeDashboard.Show();
                     activeDashboard.Size = activeDashboard.MinimumSize;
                     activeDashboard.PerformLayout();
-                    var dashGrid = (TableLayoutPanel)activeDashboard.Controls[0];
-                    var mixerBtn = dashGrid.Controls.OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.OfType<Button>())
-                        .Single(b => b.Text == "Mixer de sons…");
+                    var dashGrid = activeDashboard.SessionGrid;
+                    var mixerBtn = activeDashboard.MixerButton;
                     mixerBtn.PerformClick();
                     var liveMixer = Application.OpenForms.OfType<AmbientSounds>().Last();
                     liveMixer.Opacity = 0;
@@ -513,8 +564,8 @@ namespace RitmoFoco {
                     checks[3].Checked = true;
                     Application.DoEvents();
                     var quickVol = dashGrid.Controls.OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.OfType<TrackBar>()).Single();
-                    var ambientBtn = dashGrid.Controls.OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.OfType<Button>())
-                        .Single(b => b.Text.Contains("Chuva leve + Lareira"));
+                    var ambientBtn = mixerBtn.Parent.Controls.OfType<Button>()
+                        .Single(b => b.Text == "Pausar som" && b.AccessibleDescription.Contains("Chuva leve + Lareira"));
                     Assert(quickVol.Visible && quickVol.Parent.ClientRectangle.Contains(quickVol.Bounds) && ambientBtn.Visible,
                         "Active session supports live remixing and displays quick master volume at minimum size");
                 }
@@ -544,10 +595,11 @@ namespace RitmoFoco {
                 using (var reopened = new Dashboard((session,operation) => { throw new Exception("Reopening must not change the session"); }, () => existing)) {
                     reopened.Opacity = 0;
                     reopened.Show();
-                    var layout = (TableLayoutPanel)reopened.Controls[0];
-                    var banner = layout.Controls.OfType<TableLayoutPanel>().Single(item => item.Controls.OfType<Label>().Any(label => label.Text == "Sessão retomada"));
-                    string details = string.Join(" ",banner.Controls.OfType<Label>().Select(label => label.Text));
-                    Assert(layout.Controls.OfType<TextBox>().Single().Lines.SequenceEqual(existing.Sites) &&
+                    var layout = reopened.SessionGrid;
+                    var panels = layout.Controls.OfType<TableLayoutPanel>().ToArray();
+                    var list = layout.Controls.OfType<Panel>().SelectMany(panel => panel.Controls.OfType<ListBox>()).Single();
+                    string details = string.Join(" ",panels.SelectMany(panel => panel.Controls.OfType<Label>()).Select(label => label.Text));
+                    Assert(list.Items.Cast<string>().SequenceEqual(existing.Sites) && details.Contains("Sessão retomada") &&
                         details.Contains(existing.OpenEnded ? "encerre com a frase" : "Liberação às"),
                         "Reopened dashboard restores sites and release information");
                 }
@@ -575,6 +627,7 @@ namespace RitmoFoco {
             CheckConnection();
             CheckSessionLayout();
             CheckActionRows();
+            CheckModeLaunch();
             CheckChallengeSpace();
             CheckPrivilegedRelease();
             CheckGuidedTrial();
