@@ -219,7 +219,7 @@ namespace RitmoFoco {
 
     internal sealed class StatsDialog : Form {
         public StatsDialog(FocusStatsStore store) {
-            UI.Window(this, "Estatísticas de foco", new Size(620, 540), new Size(560, 500));
+            UI.Window(this, "Estatísticas de foco", new Size(620, 540), new Size(560, 570));
             var grid = UI.Grid();
             Controls.Add(grid);
             UI.Add(grid, UI.Title("Estatísticas de foco"), 46);
@@ -230,12 +230,14 @@ namespace RitmoFoco {
             var summary = (store ?? new FocusStatsStore(null)).Summarize(DateTime.Now);
 
             var cards = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = new Padding(0, 6, 0, 8) };
-            for (int i = 0; i < 4; i++) cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+            // Give the only row the space remaining after the outer margins.
+            cards.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            for (int i = 0; i < 4; i++) cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,25));
             cards.Controls.Add(MetricCard("Hoje", FocusSummary.FormatMinutes(summary.TodayMinutes), false), 0, 0);
             cards.Controls.Add(MetricCard("Últimos 7 dias", FocusSummary.FormatMinutes(summary.WeekMinutes), false), 1, 0);
             cards.Controls.Add(MetricCard("Sequência", summary.StreakDays + (summary.StreakDays == 1 ? " dia" : " dias"), false), 2, 0);
             cards.Controls.Add(MetricCard("Total concluído", FocusSummary.FormatMinutes(summary.TotalMinutes), true), 3, 0);
-            UI.Add(grid, cards, 82);
+            UI.Add(grid,cards,96);
 
             var chartLabel = UI.Label("Minutos nos últimos 7 dias · " + summary.TotalSessions +
                 (summary.TotalSessions == 1 ? " sessão" : " sessões") + " (" + summary.PomodoroBlocks + " Pomodoro)", 10);
@@ -281,23 +283,35 @@ namespace RitmoFoco {
                 Padding = new Padding(8, 6, 8, 6),
                 Margin = last ? Padding.Empty : new Padding(0, 0, 8, 0)
             };
+            var content = new TableLayoutPanel {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                Margin = Padding.Empty
+            };
+            content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            content.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             var title = new Label {
                 Text = caption,
-                Font = new Font("Segoe UI", 9),
+                AutoSize = true,
+                Font = new Font("Segoe UI",9),
                 ForeColor = UI.Muted,
-                Dock = DockStyle.Top,
-                Height = 20,
+                Dock = DockStyle.Fill,
+                Margin = Padding.Empty,
                 TextAlign = ContentAlignment.MiddleLeft
             };
             var number = new Label {
                 Text = value,
-                Font = new Font("Segoe UI Semibold", 13),
+                Font = new Font("Segoe UI Semibold",13),
                 ForeColor = UI.Ink,
                 Dock = DockStyle.Fill,
+                Margin = Padding.Empty,
                 TextAlign = ContentAlignment.MiddleLeft
             };
-            panel.Controls.Add(number);
-            panel.Controls.Add(title);
+            content.Controls.Add(title,0,0);
+            content.Controls.Add(number,0,1);
+            panel.Controls.Add(content);
             return panel;
         }
     }

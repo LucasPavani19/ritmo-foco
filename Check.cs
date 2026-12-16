@@ -426,6 +426,38 @@ namespace RitmoFoco {
             }
             Assert(soft && nonZero,"Focus chime contains soft audible waveform without clipping");
         }
+        static void CheckMetricCards(FocusStatsStore store) {
+            using (var dialog = new StatsDialog(store)) {
+                dialog.Opacity = 0;
+                dialog.Show();
+                dialog.Size = dialog.MinimumSize;
+                CheckMetricCards(dialog);
+            }
+        }
+
+        static void CheckMetricCards(StatsDialog dialog) {
+            var grid = (TableLayoutPanel)dialog.Controls[0];
+            var strip = grid.Controls.OfType<TableLayoutPanel>().Single(panel => panel.ColumnCount == 4);
+            foreach (var size in new[] { dialog.MinimumSize, new System.Drawing.Size(636,579) }) {
+                dialog.Size = size;
+                dialog.PerformLayout();
+                strip.PerformLayout();
+                var chart = grid.Controls.OfType<StatsChart>().Single();
+                Assert(strip.Bounds.Bottom < chart.Bounds.Top, "Metric strip fits above the chart");
+                var history = grid.Controls.OfType<TextBox>().Single();
+                Assert(history.ClientSize.Height >= history.Font.Height * 2, "Recent history still displays at least two lines");
+                foreach (var card in strip.Controls.Cast<Control>()) {
+                    Assert(strip.ClientRectangle.Contains(card.Bounds), "Card border fits inside the metrics row");
+                    var content = card.Controls.OfType<TableLayoutPanel>().SingleOrDefault() ?? card;
+                    var labels = content.Controls.OfType<Label>().ToArray();
+                    Assert(labels.Length == 2 && labels.All(label => {
+                        var preferred = label.GetPreferredSize(new System.Drawing.Size(label.ClientSize.Width,0));
+                        return content.ClientRectangle.Contains(label.Bounds) && label.ClientSize.Height >= preferred.Height;
+                    }), "Caption and value fit inside the card");
+                }
+            }
+        }
+
         static void CheckStats() {
             Assert(FocusSummary.FormatMinutes(0) == "0 min" && FocusSummary.FormatMinutes(45) == "45 min"
                 && FocusSummary.FormatMinutes(60) == "1h" && FocusSummary.FormatMinutes(85) == "1h 25min",
@@ -451,9 +483,11 @@ namespace RitmoFoco {
                 Assert(tomorrowSummary.TodayMinutes == 0 && tomorrowSummary.StreakDays == 3,
                     "Streak remains active on the following day before first session");
 
+                CheckMetricCards(new FocusStatsStore(null));
                 using (var dialog = new StatsDialog(store)) {
                     dialog.Opacity = 0; dialog.Show(); dialog.Size = dialog.MinimumSize; dialog.PerformLayout();
                     var grid = (TableLayoutPanel)dialog.Controls[0];
+                    CheckMetricCards(dialog);
                     var recent = grid.Controls.OfType<TextBox>().Single();
                     Assert(recent.Text.Contains("Estudo") && recent.Text.Contains("Pomodoro"),
                         "Stats dialog renders recent session history");
