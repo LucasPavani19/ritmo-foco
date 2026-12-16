@@ -15,8 +15,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Ritmo Foco")]
 [assembly: AssemblyProduct("Ritmo Foco")]
-[assembly: AssemblyVersion("2.1.11.0")]
-[assembly: AssemblyInformationalVersion("0.2.1-beta.3")]
+[assembly: AssemblyVersion("2.1.12.0")]
+[assembly: AssemblyInformationalVersion("0.2.1-beta.4")]
 
 namespace RitmoFoco {
     internal enum SiteAction { Start, TestBlock, Add, Extend, Stop }

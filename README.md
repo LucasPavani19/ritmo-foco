@@ -2,9 +2,9 @@
 
 Escolha os sites que mais distraem você e reserve tempo para trabalhar ou estudar no Windows. Se a vontade de abrir um deles aparecer, o Ritmo Foco pede que você digite uma frase inteira antes de liberar o acesso.
 
-**Windows x64 · Português do Brasil · Pré-lançamento 0.2.1-beta.3**
+**Windows x64 · Português do Brasil · Pré-lançamento 0.2.1-beta.4**
 
-[Baixar a versão beta](https://github.com/LucasPavani19/ritmo-foco/releases/tag/v0.2.1-beta.3) · [Instalação](#instalação) · [Permissões](#por-que-o-windows-pede-permissão) · [Política de privacidade](Privacidade.txt)
+[Baixar a versão beta](https://github.com/LucasPavani19/ritmo-foco/releases/tag/v0.2.1-beta.4) · [Instalação](#instalação) · [Permissões](#por-que-o-windows-pede-permissão) · [Política de privacidade](Privacidade.txt)
 
 ![Preparação da sessão com o perfil Estudo e três sites selecionados](docs/images/preparar.png)
 
@@ -21,7 +21,7 @@ O bloqueio vale para **todas as contas do computador** e continua com a janela f
 
 ## Instalação
 
-1. Baixe **RitmoFoco-0.2.1-beta.3-Setup.exe** e **SHA256SUMS.txt** nos [arquivos do pré-lançamento](https://github.com/LucasPavani19/ritmo-foco/releases/tag/v0.2.1-beta.3).
+1. Baixe **RitmoFoco-0.2.1-beta.4-Setup.exe** e **SHA256SUMS.txt** nos [arquivos do pré-lançamento](https://github.com/LucasPavani19/ritmo-foco/releases/tag/v0.2.1-beta.4).
 2. Esta beta ainda está **sem assinatura digital**. Confira a origem e compare o código SHA-256 do instalador com a linha correspondente no arquivo de verificação. Se houver divergência ou alerta de ameaça, interrompa a instalação.
 3. Feche o Ritmo Foco se estiver atualizando. Execute o instalador, confira a solicitação de administrador e leia a política de privacidade. Deixe **Iniciar Ritmo Foco** marcado para abrir o programa ao concluir.
 4. Escolha um perfil ou clique em **Editar lista** e digite um domínio por linha, como `youtube.com`. Use **Testar bloqueio** para aplicar e remover temporariamente as regras de um domínio. O teste confere o arquivo local sem abrir o site.
@@ -32,14 +32,14 @@ O bloqueio vale para **todas as contas do computador** e continua com a janela f
 Abra o PowerShell na pasta do download e execute o comando abaixo.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\RitmoFoco-0.2.1-beta.3-Setup.exe
+Get-FileHash -Algorithm SHA256 -LiteralPath .\RitmoFoco-0.2.1-beta.4-Setup.exe
 ```
 
 O valor de **Hash** deve coincidir com o publicado. Essa conferência verifica a integridade do download. A assinatura digital do editor ainda está pendente.
 
 </details>
 
-**Atualização da versão 2.1.8.** Execute o novo instalador por cima da versão instalada. Os perfis são mantidos. A versão do produto é `0.2.1-beta.3` e a versão interna do arquivo é `2.1.11.0`, mantendo a sequência das compilações anteriores.
+**Atualização da versão 2.1.8.** Execute o novo instalador por cima da versão instalada. Os perfis são mantidos. A versão do produto é `0.2.1-beta.4` e a versão interna do arquivo é `2.1.12.0`, mantendo a sequência das compilações anteriores.
 
 ## Durante o foco
 

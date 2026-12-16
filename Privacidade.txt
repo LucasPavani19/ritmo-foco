@@ -1,5 +1,5 @@
 Ritmo Foco · Privacidade e permissões
-0.2.1-beta.3 · 14 de dezembro de 2026
+0.2.1-beta.4 · 14 de dezembro de 2026
 
 Antes de instalar
 O bloqueio afeta todas as contas deste computador. Instale apenas se tiver autorização para alterar a configuração de rede do PC. A versão beta ainda está sem assinatura digital.

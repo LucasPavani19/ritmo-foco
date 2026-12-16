@@ -16,6 +16,9 @@ SetCompressor /SOLID lzma
 !ifndef APP_VERSION
   !error "Informe APP_VERSION."
 !endif
+!ifndef PRIVACY_DATA
+  !error "Informe PRIVACY_DATA com o texto UTF-16 gerado por Compilar-Instalador.ps1."
+!endif
 !ifndef OUT_FILE
   !error "Informe OUT_FILE."
 !endif
@@ -43,7 +46,7 @@ VIAddVersionKey /LANG=1046 "LegalCopyright" "Ritmo Foco"
 !define MUI_LICENSEPAGE_TEXT_TOP "O bloqueio de sites afeta todas as contas deste computador."
 !define MUI_LICENSEPAGE_TEXT_BOTTOM "Ao instalar, você autoriza as alterações descritas acima."
 !define MUI_LICENSEPAGE_BUTTON "Instalar"
-!insertmacro MUI_PAGE_LICENSE "Privacidade.txt"
+!insertmacro MUI_PAGE_LICENSE "${PRIVACY_DATA}"
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Iniciar Ritmo Foco"
